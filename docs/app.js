@@ -587,20 +587,25 @@ function renderAperturas() {
       const imgSrc = main.imageUrl ? safeUrl(main.imageUrl) : '';
       const hasValidImg = Boolean(imgSrc && imgSrc !== '#');
 
-      // Detectar maquetación horizontal (ej. apertura ancha con foto en una mitad)
+      // Detectar maquetación horizontal (ej. apertura con foto/vídeo en una columna lateral)
       const isWide =
-        main.box.width >= 820 &&
+        main.box.width >= 700 &&
         main.imageBox &&
-        main.imageBox.width < main.box.width * 0.65;
+        main.imageBox.width < main.box.width * 0.62;
 
       const mediaHeight = main.imageBox
         ? Math.max(95, Math.min(Math.round(scaledH * 0.66), Math.round(main.imageBox.height * scale)))
         : Math.round(scaledH * 0.5);
 
+      const videoPill = main.isVideo
+        ? '<span class="apertura-video-pill">▶ Vídeo</span>'
+        : '';
+
       const mediaHtml = hasValidImg
         ? `<div class="apertura-media-wrap" style="${isWide ? '' : `height:${mediaHeight}px;`}">
             <img src="${esc(imgSrc)}" alt="" referrerpolicy="no-referrer" loading="lazy"
                  onerror="this.parentElement.innerHTML='<div class=&quot;apertura-media-fallback&quot;>Imagen no disponible</div>'" />
+            ${videoPill}
           </div>`
         : main.hasImage
           ? `<div class="apertura-media-wrap" style="${isWide ? '' : `height:${Math.round(scaledH * 0.44)}px;`}">

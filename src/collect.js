@@ -328,6 +328,7 @@ async function extractHeadlinesFromPage(page, outlet) {
         let hasImage = false;
         let imageUrl = '';
         let imageBox = null;
+        let isVideo = false;
 
         const resolveMediaUrl = (raw) => {
           if (!raw) return '';
@@ -384,10 +385,42 @@ async function extractHeadlinesFromPage(page, outlet) {
                 imageArea = area;
                 hasImage = true;
                 imageUrl = pickImageUrl(m);
+                isVideo = m.tagName === 'VIDEO';
                 imageBox = {
                   width: Math.round(mr.width),
                   height: Math.round(mr.height),
                 };
+              }
+            }
+          }
+
+          // Fallback para vídeos embebidos (iframe/Dailymotion/YouTube) o Schema.org thumbnailUrl
+          if (!imageUrl) {
+            const thumbMeta = cardEl.querySelector(
+              'meta[itemprop="thumbnailUrl"], meta[itemprop="image"]'
+            );
+            const metaUrl = resolveMediaUrl(thumbMeta?.getAttribute('content'));
+            const mediaContainer =
+              thumbMeta?.closest('figure, [class*="media"]') ||
+              cardEl.querySelector('figure iframe, [class*="media"] iframe') ||
+              cardEl.querySelector('figure');
+
+            if (mediaContainer) {
+              const mr = mediaContainer.getBoundingClientRect();
+              if (mr.width >= 90 && mr.height >= 55) {
+                const area = Math.round(mr.width * mr.height);
+                if (area > imageArea || metaUrl) {
+                  imageArea = Math.max(imageArea, area);
+                  hasImage = true;
+                  if (metaUrl) imageUrl = metaUrl;
+                  isVideo = Boolean(
+                    cardEl.querySelector('iframe, video, [itemtype*="VideoObject"]')
+                  );
+                  imageBox = {
+                    width: Math.round(mr.width),
+                    height: Math.round(mr.height),
+                  };
+                }
               }
             }
           }
@@ -416,6 +449,7 @@ async function extractHeadlinesFromPage(page, outlet) {
           headlineY: cand.hBox.y,
           aboveFold: cand.hBox.y < viewportHeight,
           hasImage,
+          isVideo,
           imageArea,
           imageUrl,
           imageBox,

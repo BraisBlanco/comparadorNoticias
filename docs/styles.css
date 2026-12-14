@@ -504,6 +504,19 @@ body {
   display: block;
 }
 
+.apertura-video-pill {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  background: rgba(24, 24, 27, 0.82);
+  color: #ffffff;
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 5px;
+  letter-spacing: 0.02em;
+}
+
 .apertura-media-fallback {
   display: flex;
   align-items: center;
