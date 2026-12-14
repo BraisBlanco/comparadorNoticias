@@ -16,14 +16,21 @@ const state = {
 
 let statusTimer = null;
 
-function showStatus(message, type = 'info', autoHideMs = 0) {
+const ACTIONS_WORKFLOW_URL =
+  'https://github.com/BraisBlanco/comparadorNoticias/actions/workflows/collect.yml';
+
+function showStatus(message, type = 'info', autoHideMs = 0, html = false) {
   const banner = document.getElementById('statusBanner');
   if (!banner) return;
   if (statusTimer) {
     clearTimeout(statusTimer);
     statusTimer = null;
   }
-  banner.textContent = message;
+  if (html) {
+    banner.innerHTML = message;
+  } else {
+    banner.textContent = message;
+  }
   banner.className = `status-banner ${type}`;
   if (autoHideMs > 0) {
     statusTimer = setTimeout(() => {
@@ -880,7 +887,8 @@ async function handleRefresh() {
         7000
       );
     } else {
-      showStatus('Recargando últimos datos publicados…', 'info');
+      showStatus('Comprobando si hay una captura más reciente…', 'info');
+      const prevId = state.snapshot?.id || '';
       state.index = await fetchJson('./data/index.json');
       populateSnapshotSelect();
       const firstFile = state.index.snapshots?.[0]?.file || '';
@@ -888,13 +896,29 @@ async function handleRefresh() {
 
       const isLocal =
         location.hostname === 'localhost' || location.hostname === '127.0.0.1';
-      showStatus(
-        isLocal
-          ? 'Datos recargados desde disco. Para capturar portadas nuevas desde el botón, reinicia `npm run serve`.'
-          : `Datos recargados · Última captura: ${formatDate(state.snapshot?.capturedAt)}.`,
-        'success',
-        6000
-      );
+      const newId = state.snapshot?.id || '';
+      if (isLocal) {
+        showStatus(
+          'Datos recargados desde disco. Para capturar portadas nuevas desde este botón, reinicia `npm run serve`.',
+          'info',
+          7000
+        );
+      } else if (newId && newId !== prevId) {
+        showStatus(
+          `Nueva captura cargada: ${formatDate(state.snapshot?.capturedAt)}.`,
+          'success',
+          6000
+        );
+      } else {
+        showStatus(
+          `No hay capturas más recientes publicadas todavía (última: ${esc(
+            formatDate(state.snapshot?.capturedAt)
+          )}). GitHub Pages es estático; para forzar una captura nueva ahora mismo, pulsa «Run workflow» en <a href="${ACTIONS_WORKFLOW_URL}" target="_blank" rel="noopener noreferrer" style="color:inherit;font-weight:700;text-decoration:underline;">GitHub Actions</a>.`,
+          'info',
+          11000,
+          true
+        );
+      }
     }
   } catch (err) {
     showStatus(`Error al actualizar: ${err.message}`, 'error', 9000);
@@ -902,7 +926,7 @@ async function handleRefresh() {
     state.isRefreshing = false;
     btn.disabled = false;
     btn.classList.remove('is-loading');
-    label.textContent = 'Actualizar';
+    label.textContent = state.canRefresh ? 'Actualizar' : 'Recargar';
   }
 }
 
@@ -910,8 +934,15 @@ async function init() {
   bindEvents();
   state.canRefresh = await detectLocalApi();
   const refreshBtn = document.getElementById('refreshBtn');
-  if (refreshBtn && state.canRefresh) {
-    refreshBtn.title = 'Capturar ahora las 6 portadas en directo y reagrupar temas';
+  if (refreshBtn) {
+    const label = refreshBtn.querySelector('.btn-label');
+    if (state.canRefresh) {
+      label.textContent = 'Actualizar';
+      refreshBtn.title = 'Capturar ahora las 6 portadas en directo y reagrupar temas';
+    } else {
+      label.textContent = 'Recargar';
+      refreshBtn.title = 'Comprobar si hay una captura más reciente publicada por GitHub Actions';
+    }
   }
   try {
     state.index = await fetchJson('./data/index.json');

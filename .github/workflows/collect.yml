@@ -2,7 +2,8 @@ name: Capturar portadas cada 4 horas
 
 on:
   schedule:
-    - cron: '0 */4 * * *'
+    # Minuto :17 en lugar de :00 para evitar picos de cola en GitHub Actions
+    - cron: '17 */4 * * *'
   workflow_dispatch:
 
 permissions:
