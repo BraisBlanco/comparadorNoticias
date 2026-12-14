@@ -32,7 +32,10 @@
           </button>
 
           <div class="view-tabs" role="tablist">
-            <button id="tabMatrix" class="view-tab active" role="tab" aria-selected="true">
+            <button id="tabAperturas" class="view-tab active" role="tab" aria-selected="true">
+              Aperturas
+            </button>
+            <button id="tabMatrix" class="view-tab" role="tab" aria-selected="false">
               Matriz de cobertura
             </button>
             <button id="tabOutlets" class="view-tab" role="tab" aria-selected="false">
@@ -83,7 +86,29 @@
 
       <section id="kpiStrip" class="kpi-strip"></section>
 
-      <section id="matrixControls" class="filters-bar">
+      <section id="aperturasControls" class="filters-bar">
+        <div class="filter-group" id="aperturasModePills">
+          <span class="filter-caption">Representación:</span>
+          <button class="pill-btn active" data-aperturas-mode="scale" type="button">
+            Tarjetas a escala real
+          </button>
+          <button class="pill-btn" data-aperturas-mode="viewport" type="button">
+            En pantalla 1440×900
+          </button>
+        </div>
+
+        <div class="filter-group" id="aperturasSortPills">
+          <span class="filter-caption">Orden:</span>
+          <button class="pill-btn active" data-aperturas-sort="size" type="button">
+            Mayor espacio primero
+          </button>
+          <button class="pill-btn" data-aperturas-sort="outlets" type="button">
+            Orden de medios
+          </button>
+        </div>
+      </section>
+
+      <section id="matrixControls" class="filters-bar hidden">
         <div class="filter-group" id="coveragePills">
           <button class="pill-btn active" data-coverage="shared" type="button">
             Compartidos (≥2 medios)
@@ -143,7 +168,8 @@
         </div>
       </section>
 
-      <section id="matrixView"></section>
+      <section id="aperturasView"></section>
+      <section id="matrixView" class="hidden"></section>
       <section id="outletsView" class="hidden"></section>
     </main>
 

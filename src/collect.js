@@ -326,6 +326,54 @@ async function extractHeadlinesFromPage(page, outlet) {
         // Imagen/vídeo asociado dentro del contenedor visual
         let imageArea = 0;
         let hasImage = false;
+        let imageUrl = '';
+        let imageBox = null;
+
+        const resolveMediaUrl = (raw) => {
+          if (!raw) return '';
+          const trimmed = raw.trim();
+          if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
+            return '';
+          }
+          try {
+            const u = new URL(trimmed, location.href);
+            if (!['http:', 'https:'].includes(u.protocol)) return '';
+            if (/\.svg(\?|$)/i.test(u.pathname)) return '';
+            return u.toString();
+          } catch {
+            return '';
+          }
+        };
+
+        const pickImageUrl = (el) => {
+          if (el.tagName === 'VIDEO') {
+            return resolveMediaUrl(el.getAttribute('poster'));
+          }
+          const direct = [
+            el.currentSrc,
+            el.getAttribute('src'),
+            el.getAttribute('data-src'),
+            el.getAttribute('data-lazy-src'),
+            el.getAttribute('data-original'),
+          ];
+          for (const c of direct) {
+            const resolved = resolveMediaUrl(c);
+            if (resolved) return resolved;
+          }
+          // Fallback a srcset del <img> o de un <picture><source>
+          const srcset =
+            el.getAttribute('srcset') ||
+            el.getAttribute('data-srcset') ||
+            el.closest('picture')?.querySelector('source[srcset]')?.getAttribute('srcset') ||
+            '';
+          if (srcset) {
+            const first = srcset.split(',')[0]?.trim().split(/\s+/)[0];
+            const resolved = resolveMediaUrl(first);
+            if (resolved) return resolved;
+          }
+          return '';
+        };
+
         if (cardEl !== cand.h) {
           const mediaEls = cardEl.querySelectorAll('img, picture img, video');
           for (const m of mediaEls) {
@@ -335,6 +383,11 @@ async function extractHeadlinesFromPage(page, outlet) {
               if (area > imageArea) {
                 imageArea = area;
                 hasImage = true;
+                imageUrl = pickImageUrl(m);
+                imageBox = {
+                  width: Math.round(mr.width),
+                  height: Math.round(mr.height),
+                };
               }
             }
           }
@@ -364,6 +417,8 @@ async function extractHeadlinesFromPage(page, outlet) {
           aboveFold: cand.hBox.y < viewportHeight,
           hasImage,
           imageArea,
+          imageUrl,
+          imageBox,
         };
 
         const existing = seenUrls.get(cand.url);

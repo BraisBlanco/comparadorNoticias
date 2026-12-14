@@ -3,7 +3,9 @@ const state = {
   snapshot: null,
   canRefresh: false,
   isRefreshing: false,
-  view: 'matrix', // 'matrix' | 'outlets'
+  view: 'aperturas', // 'aperturas' | 'matrix' | 'outlets'
+  aperturasMode: 'scale', // 'scale' | 'viewport'
+  aperturasSort: 'size', // 'size' | 'outlets'
   coverageFilter: 'shared', // 'shared' | 'consensus' | 'all' | 'exclusive'
   omittedBy: '',
   sortBy: 'impact', // 'impact' | 'coverage' | 'maxProminence'
@@ -431,15 +433,285 @@ function renderOutletsView() {
   container.innerHTML = `<div class="outlets-grid">${colsHtml}</div>`;
 }
 
+function getClusterForUrl(snap, url) {
+  for (const c of snap.clusters) {
+    for (const items of Object.values(c.byOutlet)) {
+      if (items.some((it) => it.url === url)) return c;
+    }
+  }
+  return null;
+}
+
+function renderAperturas() {
+  const container = document.getElementById('aperturasView');
+  const snap = state.snapshot;
+  if (!snap) return;
+
+  const vpW = snap.viewport?.width || 1440;
+  const vpH = snap.viewport?.height || 900;
+
+  // Extraer la noticia principal (#1 por relevancia) de cada periódico
+  let entries = snap.outlets
+    .map((o, idx) => {
+      const items = o.items || [];
+      if (!items.length) return { outlet: o, idx, main: null, cluster: null };
+      const sorted = [...items].sort((a, b) => a.prominenceRank - b.prominenceRank);
+      const main = sorted[0];
+      const cluster = getClusterForUrl(snap, main.url);
+      return { outlet: o, idx, main, cluster };
+    })
+    .filter((e) => e.main);
+
+  if (!entries.length) {
+    container.innerHTML = '<div class="empty-state">No hay aperturas disponibles en esta captura.</div>';
+    return;
+  }
+
+  if (state.aperturasSort === 'size') {
+    entries.sort((a, b) => {
+      if (b.main.screenSharePct !== a.main.screenSharePct) {
+        return b.main.screenSharePct - a.main.screenSharePct;
+      }
+      return b.main.prominence - a.main.prominence;
+    });
+  } else {
+    entries.sort((a, b) => a.idx - b.idx);
+  }
+
+  if (state.aperturasMode === 'viewport') {
+    const cardsHtml = entries
+      .map(({ outlet, main, cluster }) => {
+        const cov = cluster ? cluster.coverageCount : 1;
+        const items = outlet.items || [];
+        const minY = Math.min(...items.map((it) => it.box.y));
+
+        // Cajas fantasma del resto de titulares de la primera pantalla
+        const ghostsHtml = items
+          .filter((it) => it.url !== main.url)
+          .filter((it) => it.box.y - minY < vpH * 0.92)
+          .slice(0, 10)
+          .map((it) => {
+            const left = Math.max(0, Math.min(96, (it.box.x / vpW) * 100));
+            const top = Math.max(9, Math.min(94, 9 + ((it.box.y - minY) / vpH) * 90));
+            const width = Math.max(4, Math.min(100 - left, (it.box.width / vpW) * 100));
+            const height = Math.max(4, Math.min(100 - top, (it.box.height / vpH) * 90));
+            return `<div class="viewport-ghost" style="left:${left.toFixed(1)}%;top:${top.toFixed(1)}%;width:${width.toFixed(1)}%;height:${height.toFixed(1)}%;"></div>`;
+          })
+          .join('');
+
+        const hLeft = Math.max(1, Math.min(92, (main.box.x / vpW) * 100));
+        const hTop = Math.max(9.5, Math.min(82, 9.5 + ((main.box.y - minY) / vpH) * 89));
+        const hWidth = Math.max(14, Math.min(99 - hLeft, (main.box.width / vpW) * 100));
+        const hHeight = Math.max(14, Math.min(99 - hTop, (main.box.height / vpH) * 89));
+        const imgSrc = main.imageUrl ? safeUrl(main.imageUrl) : '';
+
+        return `<article class="viewport-card">
+          <div class="apertura-head-top">
+            <a class="apertura-outlet-name" href="${esc(safeUrl(outlet.url))}" target="_blank" rel="noopener noreferrer">
+              <span class="outlet-dot" style="background:${esc(outlet.color)}"></span>
+              ${esc(outlet.name)}
+            </a>
+            <span class="apertura-share-pill">${main.screenSharePct}% pantalla</span>
+          </div>
+
+          <div class="viewport-stage" title="Escala exacta sobre pantalla escritorio ${vpW}×${vpH}px">
+            <div class="viewport-masthead">
+              <span>${esc(outlet.name)}</span>
+              <span>${vpW}×${vpH}px</span>
+            </div>
+            ${ghostsHtml}
+            <a class="viewport-hero" href="${esc(safeUrl(main.url))}" target="_blank" rel="noopener noreferrer"
+               style="left:${hLeft.toFixed(1)}%;top:${hTop.toFixed(1)}%;width:${hWidth.toFixed(1)}%;height:${hHeight.toFixed(1)}%;border-color:${esc(outlet.color)};">
+              ${
+                imgSrc && imgSrc !== '#'
+                  ? `<img src="${esc(imgSrc)}" alt="" referrerpolicy="no-referrer" loading="lazy" onerror="this.remove()" />`
+                  : ''
+              }
+              <div class="viewport-hero-title">${esc(main.title)}</div>
+            </a>
+          </div>
+
+          <div class="viewport-caption">
+            <a class="viewport-caption-link" href="${esc(safeUrl(main.url))}" target="_blank" rel="noopener noreferrer">
+              ${esc(main.title)}
+            </a>
+            <div class="apertura-head-meta">
+              <span>Relevancia ${main.prominence}/100</span>
+              <span>${main.box.width}×${main.box.height}px</span>
+              <span>Fuente ${main.fontSize}px</span>
+              ${
+                cov >= 2
+                  ? `<button type="button" class="apertura-cov-btn" data-jump-topic="${esc(cluster.topicTitle.slice(0, 45))}">En ${cov}/${snap.outlets.length} medios →</button>`
+                  : '<span>Solo en este medio</span>'
+              }
+            </div>
+          </div>
+        </article>`;
+      })
+      .join('');
+
+    container.innerHTML = `
+      <div class="aperturas-scale-note">
+        <span>Cada marco representa la primera pantalla de escritorio (<strong>${vpW}×${vpH}px</strong>) a idéntica escala. Los bloques grises muestran el resto de noticias visibles alrededor.</span>
+      </div>
+      <div class="viewport-grid">${cardsHtml}</div>
+    `;
+    bindAperturaJumpButtons(container);
+    return;
+  }
+
+  // Modo 1 (por defecto): Tarjetas a escala real compartida
+  const containerWidth = container.clientWidth || Math.min(window.innerWidth - 40, 1560);
+  const maxBoxWidth = Math.max(...entries.map((e) => e.main.box.width), 600);
+  const scale = Math.max(
+    0.26,
+    Math.min(0.54, (containerWidth - 24) / Math.max(maxBoxWidth, 950))
+  );
+  const scalePct = Math.round(scale * 100);
+  const maxShare = Math.max(...entries.map((e) => e.main.screenSharePct), 40);
+
+  const unitsHtml = entries
+    .map(({ outlet, main, cluster }) => {
+      const cov = cluster ? cluster.coverageCount : 1;
+      const scaledW = Math.max(210, Math.round(main.box.width * scale));
+      const scaledH = Math.max(175, Math.round(main.box.height * scale));
+      const scaledFont = Math.max(13, Math.min(30, Math.round(main.fontSize * scale * 1.12)));
+
+      const imgSrc = main.imageUrl ? safeUrl(main.imageUrl) : '';
+      const hasValidImg = Boolean(imgSrc && imgSrc !== '#');
+
+      // Detectar maquetación horizontal (ej. apertura ancha con foto en una mitad)
+      const isWide =
+        main.box.width >= 820 &&
+        main.imageBox &&
+        main.imageBox.width < main.box.width * 0.65;
+
+      const mediaHeight = main.imageBox
+        ? Math.max(95, Math.min(Math.round(scaledH * 0.66), Math.round(main.imageBox.height * scale)))
+        : Math.round(scaledH * 0.5);
+
+      const mediaHtml = hasValidImg
+        ? `<div class="apertura-media-wrap" style="${isWide ? '' : `height:${mediaHeight}px;`}">
+            <img src="${esc(imgSrc)}" alt="" referrerpolicy="no-referrer" loading="lazy"
+                 onerror="this.parentElement.innerHTML='<div class=&quot;apertura-media-fallback&quot;>Imagen no disponible</div>'" />
+          </div>`
+        : main.hasImage
+          ? `<div class="apertura-media-wrap" style="${isWide ? '' : `height:${Math.round(scaledH * 0.44)}px;`}">
+              <div class="apertura-media-fallback">Vídeo / directo en portada original</div>
+            </div>`
+          : '';
+
+      const shareBarPct = Math.min(100, Math.round((main.screenSharePct / maxShare) * 100));
+
+      return `<div class="apertura-unit" style="width:${scaledW}px;">
+        <div class="apertura-unit-head">
+          <div class="apertura-head-top">
+            <a class="apertura-outlet-name" href="${esc(safeUrl(outlet.url))}" target="_blank" rel="noopener noreferrer">
+              <span class="outlet-dot" style="background:${esc(outlet.color)}"></span>
+              ${esc(outlet.name)}
+            </a>
+            <span class="apertura-share-pill" title="Porcentaje de una pantalla de ${vpW}×${vpH}px ocupado por esta noticia">${main.screenSharePct}% pant.</span>
+          </div>
+          <div class="apertura-head-meta">
+            <span>Rel ${main.prominence}/100</span>
+            <span>${main.box.width}×${main.box.height}px</span>
+            <span>${main.fontSize}px</span>
+            ${
+              cov >= 2
+                ? `<button type="button" class="apertura-cov-btn" data-jump-topic="${esc(cluster.topicTitle.slice(0, 45))}">En ${cov}/${snap.outlets.length} medios</button>`
+                : '<span>Exclusiva</span>'
+            }
+          </div>
+        </div>
+
+        <a class="apertura-scaled-card ${isWide ? 'is-wide' : ''}"
+           href="${esc(safeUrl(main.url))}"
+           target="_blank"
+           rel="noopener noreferrer"
+           style="width:${scaledW}px;min-height:${scaledH}px;border-top:3px solid ${esc(outlet.color)};"
+           title="Tamaño original: ${main.box.width}×${main.box.height}px (${main.screenSharePct}% de pantalla) · Fuente: ${main.fontSize}px · Posición y=${main.box.y}px">
+          ${mediaHtml}
+          <div class="apertura-card-body">
+            <h3 class="apertura-headline" style="font-size:${scaledFont}px;">${esc(main.title)}</h3>
+            ${
+              main.subtitle && scaledH >= 220
+                ? `<p class="apertura-subtitle">${esc(main.subtitle)}</p>`
+                : ''
+            }
+          </div>
+        </a>
+
+        <div class="apertura-unit-foot" title="Comparativa del área ocupada en portada respecto a la apertura más grande">
+          <span>Pos ${main.positionScore} · Tam ${main.sizeScore}</span>
+          <div class="apertura-foot-bar">
+            <span style="width:${shareBarPct}%;background:${esc(outlet.color)};"></span>
+          </div>
+        </div>
+      </div>`;
+    })
+    .join('');
+
+  container.innerHTML = `
+    <div class="aperturas-scale-note">
+      <span><strong>Escala común: ${scalePct} %</strong> del tamaño real en escritorio (${vpW}×${vpH}px) — ancho, alto, imagen y cuerpo de letra están escalados con la misma proporción para los ${entries.length} medios.</span>
+      <span>1.000 px reales = ${Math.round(1000 * scale)} px aquí</span>
+    </div>
+    <div class="aperturas-scale-board">${unitsHtml}</div>
+  `;
+
+  bindAperturaJumpButtons(container);
+}
+
+function bindAperturaJumpButtons(container) {
+  container.querySelectorAll('[data-jump-topic]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const snippet = btn.dataset.jumpTopic || '';
+      state.coverageFilter = 'all';
+      state.omittedBy = '';
+      state.search = snippet;
+      document.getElementById('searchInput').value = snippet;
+      document.getElementById('omittedBySelect').value = '';
+      document.querySelectorAll('#coveragePills .pill-btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.coverage === 'all');
+      });
+      setActiveView('matrix');
+    });
+  });
+}
+
+function setActiveView(view) {
+  state.view = view;
+  const tabs = [
+    ['tabAperturas', 'aperturas'],
+    ['tabMatrix', 'matrix'],
+    ['tabOutlets', 'outlets'],
+  ];
+  for (const [elId, key] of tabs) {
+    const el = document.getElementById(elId);
+    if (!el) continue;
+    const active = view === key;
+    el.classList.toggle('active', active);
+    el.setAttribute('aria-selected', active ? 'true' : 'false');
+  }
+  renderAll();
+}
+
 function renderAll() {
   renderKpis();
+  const isAperturas = state.view === 'aperturas';
   const isMatrix = state.view === 'matrix';
+  const isOutlets = state.view === 'outlets';
+
+  document.getElementById('aperturasControls').classList.toggle('hidden', !isAperturas);
+  document.getElementById('aperturasView').classList.toggle('hidden', !isAperturas);
   document.getElementById('matrixControls').classList.toggle('hidden', !isMatrix);
   document.getElementById('matrixView').classList.toggle('hidden', !isMatrix);
-  document.getElementById('outletsControls').classList.toggle('hidden', isMatrix);
-  document.getElementById('outletsView').classList.toggle('hidden', isMatrix);
+  document.getElementById('outletsControls').classList.toggle('hidden', !isOutlets);
+  document.getElementById('outletsView').classList.toggle('hidden', !isOutlets);
 
-  if (isMatrix) {
+  if (isAperturas) {
+    renderAperturas();
+  } else if (isMatrix) {
     renderMatrix();
   } else {
     renderOutletsView();
@@ -468,22 +740,43 @@ function bindEvents() {
 
   document.getElementById('refreshBtn').addEventListener('click', handleRefresh);
 
+  document.getElementById('tabAperturas').addEventListener('click', () => {
+    setActiveView('aperturas');
+  });
+
   document.getElementById('tabMatrix').addEventListener('click', () => {
-    state.view = 'matrix';
-    document.getElementById('tabMatrix').classList.add('active');
-    document.getElementById('tabMatrix').setAttribute('aria-selected', 'true');
-    document.getElementById('tabOutlets').classList.remove('active');
-    document.getElementById('tabOutlets').setAttribute('aria-selected', 'false');
-    renderAll();
+    setActiveView('matrix');
   });
 
   document.getElementById('tabOutlets').addEventListener('click', () => {
-    state.view = 'outlets';
-    document.getElementById('tabOutlets').classList.add('active');
-    document.getElementById('tabOutlets').setAttribute('aria-selected', 'true');
-    document.getElementById('tabMatrix').classList.remove('active');
-    document.getElementById('tabMatrix').setAttribute('aria-selected', 'false');
-    renderAll();
+    setActiveView('outlets');
+  });
+
+  document.querySelectorAll('#aperturasModePills .pill-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.aperturasMode = btn.dataset.aperturasMode;
+      document
+        .querySelectorAll('#aperturasModePills .pill-btn')
+        .forEach((b) => b.classList.toggle('active', b === btn));
+      renderAperturas();
+    });
+  });
+
+  document.querySelectorAll('#aperturasSortPills .pill-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.aperturasSort = btn.dataset.aperturasSort;
+      document
+        .querySelectorAll('#aperturasSortPills .pill-btn')
+        .forEach((b) => b.classList.toggle('active', b === btn));
+      renderAperturas();
+    });
+  });
+
+  let resizeTimer = null;
+  window.addEventListener('resize', () => {
+    if (state.view !== 'aperturas' || state.aperturasMode !== 'scale') return;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => renderAperturas(), 150);
   });
 
   document.getElementById('toggleMethodology').addEventListener('click', () => {
@@ -626,11 +919,13 @@ async function init() {
     const firstFile = state.index.snapshots?.[0]?.file || '';
     await loadSnapshot(firstFile);
   } catch (err) {
-    document.getElementById('matrixView').innerHTML = `<div class="empty-state">
+    const html = `<div class="empty-state">
       <strong>No se pudieron cargar los datos todavía.</strong><br/>
       Ejecuta <code>npm run pipeline</code> para generar la primera captura.<br/>
       <small>${esc(err.message)}</small>
     </div>`;
+    document.getElementById('aperturasView').innerHTML = html;
+    document.getElementById('matrixView').innerHTML = html;
   }
 }
 

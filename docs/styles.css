@@ -359,6 +359,337 @@ body {
   min-width: 210px;
 }
 
+.filter-caption {
+  font-size: 0.83rem;
+  color: var(--ink-secondary);
+  font-weight: 600;
+  margin-right: 2px;
+}
+
+/* Vista Aperturas (principales a escala real) */
+.aperturas-scale-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: var(--ink-muted);
+  margin-bottom: 14px;
+  padding: 0 2px;
+}
+
+.aperturas-scale-board {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 22px;
+}
+
+.apertura-unit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.apertura-unit-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.apertura-head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.apertura-outlet-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.apertura-outlet-name:hover {
+  text-decoration: underline;
+}
+
+.apertura-share-pill {
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.apertura-head-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+}
+
+.apertura-head-meta span {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 1px 6px;
+  border-radius: 5px;
+}
+
+.apertura-cov-btn {
+  border: 1px solid #bbf7d0;
+  background: #dcfce7;
+  color: #166534;
+  font-size: 0.73rem;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.apertura-cov-btn:hover {
+  background: #bbf7d0;
+}
+
+.apertura-scaled-card {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  overflow: hidden;
+  text-decoration: none;
+  color: var(--ink);
+  box-shadow: var(--shadow-md);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+  max-width: 100%;
+}
+
+.apertura-scaled-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.09);
+}
+
+.apertura-scaled-card.is-wide {
+  flex-direction: row;
+  align-items: stretch;
+}
+
+.apertura-media-wrap {
+  background: var(--surface-muted);
+  overflow: hidden;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.apertura-scaled-card.is-wide .apertura-media-wrap {
+  width: 48%;
+  min-height: 100%;
+}
+
+.apertura-media-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.apertura-media-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  min-height: 88px;
+  padding: 10px;
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+  text-align: center;
+  background: repeating-linear-gradient(
+    -45deg,
+    #f6f5f1,
+    #f6f5f1 8px,
+    #efede6 8px,
+    #efede6 16px
+  );
+}
+
+.apertura-card-body {
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.apertura-headline {
+  margin: 0;
+  font-family: Georgia, "Times New Roman", serif;
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.apertura-subtitle {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.35;
+  color: var(--ink-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.apertura-unit-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+}
+
+.apertura-foot-bar {
+  flex: 1;
+  height: 6px;
+  background: #e6e3da;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.apertura-foot-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+
+/* Modo 2: Mapa de primera pantalla 1440x900 */
+.viewport-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+  gap: 18px;
+}
+
+.viewport-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 13px 14px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.viewport-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1440 / 900;
+  background: #faf9f5;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.viewport-masthead {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 8.5%;
+  background: #efede6;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.viewport-ghost {
+  position: absolute;
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px dashed rgba(100, 116, 139, 0.35);
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+.viewport-hero {
+  position: absolute;
+  background: var(--surface);
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  text-decoration: none;
+  color: var(--ink);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.16);
+  z-index: 3;
+}
+
+.viewport-hero img {
+  width: 100%;
+  height: 56%;
+  object-fit: cover;
+  display: block;
+}
+
+.viewport-hero-title {
+  padding: 4px 6px;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.15;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+
+.viewport-caption {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.viewport-caption-link {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--ink);
+  text-decoration: none;
+  line-height: 1.28;
+}
+
+.viewport-caption-link:hover {
+  text-decoration: underline;
+  color: #1d4ed8;
+}
+
+@media (max-width: 520px) {
+  .viewport-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Matriz Tema x Periódico */
 .matrix-wrap {
   background: var(--surface);
