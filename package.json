@@ -1,0 +1,16 @@
+{
+  "name": "portadas-monitor",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Monitor de portadas de periódicos españoles cada 4 horas con métricas de relevancia y agrupación semántica.",
+  "scripts": {
+    "collect": "node src/collect.js",
+    "pipeline": "node src/pipeline.js",
+    "serve": "node src/serve.js"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^3.8.1",
+    "playwright": "^1.59.0"
+  }
+}

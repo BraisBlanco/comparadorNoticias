@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Radar de Portadas — Monitor de prensa cada 4 horas</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2318181b'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' font-family='Georgia,serif' fill='%23fafaf8'%3ER%3C/text%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <h1>Radar de Portadas</h1>
+          <span class="brand-sub">Seguimiento cada 4h · Relevancia visual y temas compartidos</span>
+        </div>
+
+        <div class="topbar-controls">
+          <select id="snapshotSelect" class="snapshot-select" aria-label="Seleccionar captura">
+            <option value="">Cargando capturas…</option>
+          </select>
+
+          <button id="refreshBtn" class="btn-primary" type="button" title="Actualizar datos de portadas">
+            <svg class="refresh-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <polyline points="21 3 21 9 15 9" />
+            </svg>
+            <span class="btn-label">Actualizar</span>
+          </button>
+
+          <div class="view-tabs" role="tablist">
+            <button id="tabMatrix" class="view-tab active" role="tab" aria-selected="true">
+              Matriz de cobertura
+            </button>
+            <button id="tabOutlets" class="view-tab" role="tab" aria-selected="false">
+              Portadas por medio
+            </button>
+          </div>
+
+          <button id="toggleMethodology" class="btn-ghost" type="button">
+            ¿Cómo se calcula?
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <div id="statusBanner" class="status-banner hidden" role="status" aria-live="polite"></div>
+
+      <section id="methodologyBox" class="methodology-box hidden" aria-label="Metodología">
+        <strong>Metodología de medición y agrupación (100 % automatizada)</strong>
+        <div class="methodology-grid">
+          <div>
+            <h3>1. Captura visual real (1440×900)</h3>
+            <p>
+              Cada 4 horas un navegador headless (Playwright) abre cada portada en escritorio,
+              mide las cajas renderizadas (<code>x, y, ancho, alto</code>), el cuerpo de letra del
+              titular y si lleva fotografía asociada dentro de los primeros 5.400 px de portada.
+            </p>
+          </div>
+          <div>
+            <h3>2. Indicador de relevancia (0–100)</h3>
+            <p>
+              Normalizado dentro de cada periódico: <strong>Posición (55 %)</strong> según altura
+              relativa desde el arranque de portada y visibilidad inicial + <strong>Tamaño (45 %)</strong>
+              combinando área ocupada, tamaño tipográfico y foto. Niveles:
+              <em>Apertura</em>, <em>Destacada</em>, <em>Secundaria</em> y <em>Breve</em>.
+            </p>
+          </div>
+          <div>
+            <h3>3. Agrupación semántica y omisiones</h3>
+            <p>
+              Cada titular (+ entradilla) se convierte en un vector con un modelo multilingüe local
+              (<code>paraphrase-multilingual-MiniLM-L12-v2</code>) y se agrupan por similitud coseno
+              para ver qué medios coinciden, qué peso le dan y cuáles lo omiten de su portada.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section id="kpiStrip" class="kpi-strip"></section>
+
+      <section id="matrixControls" class="filters-bar">
+        <div class="filter-group" id="coveragePills">
+          <button class="pill-btn active" data-coverage="shared" type="button">
+            Compartidos (≥2 medios)
+          </button>
+          <button class="pill-btn" data-coverage="consensus" type="button">
+            Consenso (≥3 medios)
+          </button>
+          <button class="pill-btn" data-coverage="all" type="button">
+            Todos los temas
+          </button>
+          <button class="pill-btn" data-coverage="exclusive" type="button">
+            Solo 1 medio
+          </button>
+        </div>
+
+        <div class="filter-group">
+          <select id="omittedBySelect" class="filter-select" aria-label="Filtrar por medio que omite el tema">
+            <option value="">Omitido por: cualquiera</option>
+          </select>
+
+          <select id="sortSelect" class="filter-select" aria-label="Ordenar temas">
+            <option value="impact">Orden: Impacto combinado</option>
+            <option value="coverage">Orden: Más medios</option>
+            <option value="maxProminence">Orden: Mayor relevancia máx.</option>
+          </select>
+
+          <input
+            id="searchInput"
+            class="filter-search"
+            type="search"
+            placeholder="Buscar titular o tema…"
+            aria-label="Buscar titular o tema"
+          />
+        </div>
+      </section>
+
+      <section id="outletsControls" class="filters-bar hidden">
+        <div class="filter-group">
+          <span style="font-size: 0.84rem; color: var(--ink-secondary); font-weight: 600;">
+            Orden de titulares en cada portada:
+          </span>
+          <button class="pill-btn active" data-outlet-sort="reading" type="button">
+            Orden visual (arriba → abajo)
+          </button>
+          <button class="pill-btn" data-outlet-sort="prominence" type="button">
+            Mayor relevancia primero
+          </button>
+        </div>
+        <div class="filter-group">
+          <input
+            id="outletsSearchInput"
+            class="filter-search"
+            type="search"
+            placeholder="Filtrar titulares en portadas…"
+            aria-label="Filtrar titulares en portadas"
+          />
+        </div>
+      </section>
+
+      <section id="matrixView"></section>
+      <section id="outletsView" class="hidden"></section>
+    </main>
+
+    <footer class="footer">
+      <span id="footerMeta">Radar de Portadas · Datos estáticos generados con GitHub Actions</span>
+      <span>Los titulares enlazan siempre al medio original.</span>
+    </footer>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

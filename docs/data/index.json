@@ -1,0 +1,75 @@
+{
+  "updatedAt": "2026-12-14T09:13:49.862Z",
+  "outlets": [
+    {
+      "id": "elpais",
+      "name": "El País",
+      "url": "https://elpais.com/",
+      "color": "#1b6ca8"
+    },
+    {
+      "id": "eldiario",
+      "name": "elDiario.es",
+      "url": "https://www.eldiario.es/",
+      "color": "#1c5d99"
+    },
+    {
+      "id": "elconfidencial",
+      "name": "El Confidencial",
+      "url": "https://www.elconfidencial.com/",
+      "color": "#0f2c59"
+    },
+    {
+      "id": "vozpopuli",
+      "name": "Vozpópuli",
+      "url": "https://www.vozpopuli.com/",
+      "color": "#c0392b"
+    },
+    {
+      "id": "larazon",
+      "name": "La Razón",
+      "url": "https://www.larazon.es/",
+      "color": "#2c7a7b"
+    },
+    {
+      "id": "abc",
+      "name": "ABC",
+      "url": "https://www.abc.es/",
+      "color": "#111827"
+    }
+  ],
+  "snapshots": [
+    {
+      "id": "2026-12-14T09-13Z",
+      "capturedAt": "2026-12-14T09:13:49.862Z",
+      "file": "snapshots/2026-12-14T09-13Z.json",
+      "totalItems": 173,
+      "clusterCount": 137,
+      "sharedClusterCount": 16,
+      "outletCounts": {
+        "elpais": 30,
+        "eldiario": 32,
+        "elconfidencial": 28,
+        "vozpopuli": 30,
+        "larazon": 30,
+        "abc": 23
+      }
+    },
+    {
+      "id": "2026-12-13T21-13Z",
+      "capturedAt": "2026-12-13T21:13:29.603Z",
+      "file": "snapshots/2026-12-13T21-13Z.json",
+      "totalItems": 152,
+      "clusterCount": 127,
+      "sharedClusterCount": 14,
+      "outletCounts": {
+        "elpais": 24,
+        "eldiario": 33,
+        "elconfidencial": 27,
+        "vozpopuli": 21,
+        "larazon": 29,
+        "abc": 18
+      }
+    }
+  ]
+}

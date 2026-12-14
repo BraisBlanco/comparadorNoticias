@@ -1,0 +1,637 @@
+const state = {
+  index: null,
+  snapshot: null,
+  canRefresh: false,
+  isRefreshing: false,
+  view: 'matrix', // 'matrix' | 'outlets'
+  coverageFilter: 'shared', // 'shared' | 'consensus' | 'all' | 'exclusive'
+  omittedBy: '',
+  sortBy: 'impact', // 'impact' | 'coverage' | 'maxProminence'
+  search: '',
+  outletSort: 'reading', // 'reading' | 'prominence'
+  outletsSearch: '',
+};
+
+let statusTimer = null;
+
+function showStatus(message, type = 'info', autoHideMs = 0) {
+  const banner = document.getElementById('statusBanner');
+  if (!banner) return;
+  if (statusTimer) {
+    clearTimeout(statusTimer);
+    statusTimer = null;
+  }
+  banner.textContent = message;
+  banner.className = `status-banner ${type}`;
+  if (autoHideMs > 0) {
+    statusTimer = setTimeout(() => {
+      banner.classList.add('hidden');
+    }, autoHideMs);
+  }
+}
+
+const TIER_LABELS = {
+  apertura: 'Apertura',
+  destacada: 'Destacada',
+  secundaria: 'Secundaria',
+  breve: 'Breve',
+};
+
+const dateFmt = new Intl.DateTimeFormat('es-ES', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+  timeZone: 'Europe/Madrid',
+});
+
+function esc(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function safeUrl(raw) {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : '#';
+  } catch {
+    return '#';
+  }
+}
+
+function formatDate(iso) {
+  if (!iso) return '—';
+  try {
+    return dateFmt.format(new Date(iso));
+  } catch {
+    return iso;
+  }
+}
+
+async function fetchJson(url) {
+  const sep = url.includes('?') ? '&' : '?';
+  const res = await fetch(`${url}${sep}t=${Date.now()}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`HTTP ${res.status} al cargar ${url}`);
+  return await res.json();
+}
+
+function populateSnapshotSelect() {
+  const select = document.getElementById('snapshotSelect');
+  const snapshots = state.index?.snapshots || [];
+  if (!snapshots.length) {
+    select.innerHTML = '<option value="">Sin capturas todavía</option>';
+    return;
+  }
+  select.innerHTML = snapshots
+    .map(
+      (s, i) =>
+        `<option value="${esc(s.file)}">${i === 0 ? 'Última · ' : ''}${esc(
+          formatDate(s.capturedAt)
+        )} (${s.sharedClusterCount} temas comp.)</option>`
+    )
+    .join('');
+}
+
+function populateOmittedSelect() {
+  const select = document.getElementById('omittedBySelect');
+  const outlets = state.snapshot?.outlets || state.index?.outlets || [];
+  const current = state.omittedBy;
+  select.innerHTML =
+    '<option value="">Omitido por: cualquiera</option>' +
+    outlets
+      .map(
+        (o) =>
+          `<option value="${esc(o.outletId || o.id)}">Omitido por: ${esc(
+            o.name
+          )}</option>`
+      )
+      .join('');
+  select.value = current;
+}
+
+function renderKpis() {
+  const el = document.getElementById('kpiStrip');
+  const snap = state.snapshot;
+  if (!snap) {
+    el.innerHTML = '';
+    return;
+  }
+
+  const consensusCount = snap.clusters.filter((c) => c.coverageCount >= 3).length;
+
+  const outletPills = snap.outlets
+    .map((o) => {
+      const isErr = o.status !== 'ok';
+      return `<span class="outlet-pill ${isErr ? 'error' : ''}" title="${esc(
+        o.error || `${o.itemCount} titulares capturados en ${o.durationMs}ms`
+      )}">
+        <span class="outlet-dot" style="background:${esc(o.color)}"></span>
+        <strong>${esc(o.name)}</strong>
+        <span>${isErr ? 'error' : `${o.itemCount}`}</span>
+      </span>`;
+    })
+    .join('');
+
+  el.innerHTML = `
+    <div class="kpi-cards">
+      <div class="kpi-card">
+        <span class="kpi-value">${esc(formatDate(snap.capturedAt))}</span>
+        <span class="kpi-label">Captura (Madrid)</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-value">${snap.clustering.totalItems}</span>
+        <span class="kpi-label">Titulares en portada</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-value">${snap.clustering.sharedClusterCount}</span>
+        <span class="kpi-label">Temas compartidos (≥2)</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-value">${consensusCount}</span>
+        <span class="kpi-label">Consenso amplio (≥3)</span>
+      </div>
+    </div>
+    <div class="outlet-status-pills">${outletPills}</div>
+  `;
+}
+
+function renderStoryCard(items) {
+  const main = items[0];
+  const extras = items.slice(1);
+  const tier = main.tier || 'breve';
+  const tierLabel = TIER_LABELS[tier] || tier;
+
+  const extraHtml = extras.length
+    ? `<details class="extra-related">
+        <summary>+${extras.length} relacionada${extras.length > 1 ? 's' : ''} en portada</summary>
+        <ul>
+          ${extras
+            .map(
+              (ex) => `<li>
+                <a href="${esc(safeUrl(ex.url))}" target="_blank" rel="noopener noreferrer">
+                  [${ex.prominence}] ${esc(ex.title)}
+                </a>
+              </li>`
+            )
+            .join('')}
+        </ul>
+      </details>`
+    : '';
+
+  const tooltip = `Relevancia ${main.prominence}/100 · Posición: ${main.positionScore}/100 (y=${main.box.y}px) · Tamaño: ${main.sizeScore}/100 (${main.box.width}×${main.box.height}px, fuente ${main.fontSize}px, ${main.screenSharePct}% pantalla)`;
+
+  return `
+    <div class="story-cell" title="${esc(tooltip)}">
+      <div class="story-header">
+        <span class="tier-badge tier-${esc(tier)}">${esc(tierLabel)} ${main.prominence}</span>
+        <span class="rank-tag">#${main.prominenceRank}</span>
+      </div>
+      <div class="prominence-bar-track">
+        <div class="prominence-bar-fill fill-${esc(tier)}" style="width:${main.prominence}%"></div>
+      </div>
+      <a class="story-link" href="${esc(safeUrl(main.url))}" target="_blank" rel="noopener noreferrer">
+        ${esc(main.title)}
+      </a>
+      <div class="story-metrics">
+        <span>Pos ${main.positionScore}</span>
+        <span>Tam ${main.sizeScore}</span>
+        <span>${main.fontSize}px</span>
+        <span>${main.screenSharePct}%</span>
+        ${main.hasImage ? '<span>📷</span>' : ''}
+      </div>
+      ${extraHtml}
+    </div>
+  `;
+}
+
+function getFilteredClusters() {
+  const snap = state.snapshot;
+  if (!snap) return [];
+
+  const q = state.search.trim().toLowerCase();
+
+  let list = snap.clusters.filter((c) => {
+    if (state.coverageFilter === 'shared' && c.coverageCount < 2) return false;
+    if (state.coverageFilter === 'consensus' && c.coverageCount < 3) return false;
+    if (state.coverageFilter === 'exclusive' && c.coverageCount !== 1) return false;
+
+    if (state.omittedBy) {
+      // Para analizar omisiones, interesan temas que SÍ cubren otros medios pero falta el seleccionado
+      if (!c.missingOutletIds.includes(state.omittedBy)) return false;
+    }
+
+    if (q) {
+      const hay = [
+        c.topicTitle,
+        ...Object.values(c.byOutlet)
+          .flat()
+          .flatMap((it) => [it.title, it.subtitle || '']),
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+
+    return true;
+  });
+
+  list = [...list].sort((a, b) => {
+    if (state.sortBy === 'coverage') {
+      if (b.coverageCount !== a.coverageCount) return b.coverageCount - a.coverageCount;
+      return b.totalImpact - a.totalImpact;
+    }
+    if (state.sortBy === 'maxProminence') {
+      if (b.maxProminence !== a.maxProminence) return b.maxProminence - a.maxProminence;
+      return b.totalImpact - a.totalImpact;
+    }
+    // default: impact
+    if (b.totalImpact !== a.totalImpact) return b.totalImpact - a.totalImpact;
+    return b.coverageCount - a.coverageCount;
+  });
+
+  return list;
+}
+
+function renderMatrix() {
+  const container = document.getElementById('matrixView');
+  const snap = state.snapshot;
+  if (!snap) return;
+
+  const outlets = snap.outlets;
+  const clusters = getFilteredClusters();
+
+  if (!clusters.length) {
+    container.innerHTML = `<div class="empty-state">
+      No hay temas que coincidan con los filtros actuales. Prueba a cambiar el filtro de cobertura o limpiar la búsqueda.
+    </div>`;
+    return;
+  }
+
+  const headCells = outlets
+    .map(
+      (o) => `<th>
+        <div class="outlet-th-inner">
+          <span class="outlet-dot" style="background:${esc(o.color)}"></span>
+          <a href="${esc(safeUrl(o.url))}" target="_blank" rel="noopener noreferrer">${esc(o.name)}</a>
+        </div>
+      </th>`
+    )
+    .join('');
+
+  const rowsHtml = clusters
+    .map((c) => {
+      const covClass =
+        c.coverageCount >= 4
+          ? 'coverage-high'
+          : c.coverageCount >= 2
+            ? 'coverage-mid'
+            : '';
+
+      const dotsHtml = outlets
+        .map((o) => {
+          const has = Boolean(c.byOutlet[o.outletId]);
+          return `<span class="cov-dot" title="${esc(o.name)}: ${
+            has ? 'En portada' : 'Omitido'
+          }" style="${has ? `background:${esc(o.color)}` : ''}"></span>`;
+        })
+        .join('');
+
+      const outletTds = outlets
+        .map((o) => {
+          const items = c.byOutlet[o.outletId];
+          if (!items || !items.length) {
+            return `<td><div class="omitted-cell">No en portada</div></td>`;
+          }
+          return `<td>${renderStoryCard(items)}</td>`;
+        })
+        .join('');
+
+      return `<tr>
+        <td class="col-topic">
+          <div class="topic-title">${esc(c.topicTitle)}</div>
+          <div class="topic-meta">
+            <span class="meta-chip ${covClass}">${c.coverageCount}/${outlets.length} medios</span>
+            <span class="meta-chip">Impacto ${c.totalImpact}</span>
+            ${
+              c.totalItems > 1
+                ? `<span class="meta-chip" title="Similitud semántica media del grupo">sim ${c.avgSimilarity}</span>`
+                : ''
+            }
+          </div>
+          <div class="coverage-dots">${dotsHtml}</div>
+        </td>
+        ${outletTds}
+      </tr>`;
+    })
+    .join('');
+
+  container.innerHTML = `
+    <div class="matrix-wrap">
+      <table class="matrix-table">
+        <thead>
+          <tr>
+            <th class="col-topic">Tema (${clusters.length})</th>
+            ${headCells}
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsHtml}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function renderOutletsView() {
+  const container = document.getElementById('outletsView');
+  const snap = state.snapshot;
+  if (!snap) return;
+
+  // Mapa rápido url -> cobertura del clúster
+  const urlCoverage = new Map();
+  for (const c of snap.clusters) {
+    for (const items of Object.values(c.byOutlet)) {
+      for (const it of items) {
+        urlCoverage.set(it.url, c.coverageCount);
+      }
+    }
+  }
+
+  const q = state.outletsSearch.trim().toLowerCase();
+
+  const colsHtml = snap.outlets
+    .map((o) => {
+      let items = [...(o.items || [])];
+      if (q) {
+        items = items.filter((it) =>
+          `${it.title} ${it.subtitle || ''}`.toLowerCase().includes(q)
+        );
+      }
+      items.sort((a, b) =>
+        state.outletSort === 'prominence'
+          ? b.prominence - a.prominence
+          : a.readingOrder - b.readingOrder
+      );
+
+      const listHtml = items.length
+        ? items
+            .map((it) => {
+              const cov = urlCoverage.get(it.url) || 1;
+              const tier = it.tier || 'breve';
+              return `<li class="outlet-col-item">
+                <div class="story-header">
+                  <span class="tier-badge tier-${esc(tier)}">${esc(
+                    TIER_LABELS[tier] || tier
+                  )} ${it.prominence}</span>
+                  <span class="rank-tag">Orden #${it.readingOrder} · Rel #${it.prominenceRank}</span>
+                </div>
+                <div class="prominence-bar-track">
+                  <div class="prominence-bar-fill fill-${esc(tier)}" style="width:${it.prominence}%"></div>
+                </div>
+                <a class="story-link" href="${esc(safeUrl(it.url))}" target="_blank" rel="noopener noreferrer">
+                  ${esc(it.title)}
+                </a>
+                ${
+                  it.subtitle
+                    ? `<p class="item-subtitle">${esc(it.subtitle)}</p>`
+                    : ''
+                }
+                <div class="story-metrics">
+                  <span>Pos ${it.positionScore} (y:${it.box.y}px)</span>
+                  <span>Tam ${it.sizeScore} (${it.box.width}×${it.box.height})</span>
+                  <span>${it.fontSize}px</span>
+                  <span>${it.screenSharePct}% pant.</span>
+                  ${it.hasImage ? '<span>📷</span>' : ''}
+                  ${
+                    cov >= 2
+                      ? `<span style="background:#dcfce7;color:#166534;font-weight:600">En ${cov}/${snap.outlets.length} medios</span>`
+                      : ''
+                  }
+                </div>
+              </li>`;
+            })
+            .join('')
+        : `<li class="outlet-col-item" style="color:var(--ink-muted)">Sin titulares disponibles.</li>`;
+
+      return `<article class="outlet-column">
+        <div class="outlet-col-header" style="border-top: 3px solid ${esc(o.color)}">
+          <h2>
+            <span class="outlet-dot" style="background:${esc(o.color)}"></span>
+            ${esc(o.name)}
+          </h2>
+          <span class="meta-chip">${items.length} titulares</span>
+        </div>
+        <ol class="outlet-col-list">${listHtml}</ol>
+      </article>`;
+    })
+    .join('');
+
+  container.innerHTML = `<div class="outlets-grid">${colsHtml}</div>`;
+}
+
+function renderAll() {
+  renderKpis();
+  const isMatrix = state.view === 'matrix';
+  document.getElementById('matrixControls').classList.toggle('hidden', !isMatrix);
+  document.getElementById('matrixView').classList.toggle('hidden', !isMatrix);
+  document.getElementById('outletsControls').classList.toggle('hidden', isMatrix);
+  document.getElementById('outletsView').classList.toggle('hidden', isMatrix);
+
+  if (isMatrix) {
+    renderMatrix();
+  } else {
+    renderOutletsView();
+  }
+
+  if (state.snapshot) {
+    document.getElementById('footerMeta').textContent = `Modelo: ${
+      state.snapshot.clustering.model
+    } · Umbral similitud: ${state.snapshot.clustering.threshold} · Viewport ${
+      state.snapshot.viewport.width
+    }×${state.snapshot.viewport.height}`;
+  }
+}
+
+async function loadSnapshot(file) {
+  const target = file ? `./data/${file}` : './data/latest.json';
+  state.snapshot = await fetchJson(target);
+  populateOmittedSelect();
+  renderAll();
+}
+
+function bindEvents() {
+  document.getElementById('snapshotSelect').addEventListener('change', (e) => {
+    if (e.target.value) loadSnapshot(e.target.value);
+  });
+
+  document.getElementById('refreshBtn').addEventListener('click', handleRefresh);
+
+  document.getElementById('tabMatrix').addEventListener('click', () => {
+    state.view = 'matrix';
+    document.getElementById('tabMatrix').classList.add('active');
+    document.getElementById('tabMatrix').setAttribute('aria-selected', 'true');
+    document.getElementById('tabOutlets').classList.remove('active');
+    document.getElementById('tabOutlets').setAttribute('aria-selected', 'false');
+    renderAll();
+  });
+
+  document.getElementById('tabOutlets').addEventListener('click', () => {
+    state.view = 'outlets';
+    document.getElementById('tabOutlets').classList.add('active');
+    document.getElementById('tabOutlets').setAttribute('aria-selected', 'true');
+    document.getElementById('tabMatrix').classList.remove('active');
+    document.getElementById('tabMatrix').setAttribute('aria-selected', 'false');
+    renderAll();
+  });
+
+  document.getElementById('toggleMethodology').addEventListener('click', () => {
+    document.getElementById('methodologyBox').classList.toggle('hidden');
+  });
+
+  document.querySelectorAll('#coveragePills .pill-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.coverageFilter = btn.dataset.coverage;
+      document
+        .querySelectorAll('#coveragePills .pill-btn')
+        .forEach((b) => b.classList.toggle('active', b === btn));
+      renderMatrix();
+    });
+  });
+
+  document.getElementById('omittedBySelect').addEventListener('change', (e) => {
+    state.omittedBy = e.target.value;
+    renderMatrix();
+  });
+
+  document.getElementById('sortSelect').addEventListener('change', (e) => {
+    state.sortBy = e.target.value;
+    renderMatrix();
+  });
+
+  document.getElementById('searchInput').addEventListener('input', (e) => {
+    state.search = e.target.value;
+    renderMatrix();
+  });
+
+  document
+    .querySelectorAll('#outletsControls .pill-btn')
+    .forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.outletSort = btn.dataset.outletSort;
+        document
+          .querySelectorAll('#outletsControls .pill-btn')
+          .forEach((b) => b.classList.toggle('active', b === btn));
+        renderOutletsView();
+      });
+    });
+
+  document
+    .getElementById('outletsSearchInput')
+    .addEventListener('input', (e) => {
+      state.outletsSearch = e.target.value;
+      renderOutletsView();
+    });
+}
+
+async function detectLocalApi() {
+  const isLocal =
+    location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+  if (!isLocal) return false;
+  try {
+    const res = await fetch('/api/status', { cache: 'no-store' });
+    if (!res.ok) return false;
+    const data = await res.json();
+    return Boolean(data.canRefresh);
+  } catch {
+    return false;
+  }
+}
+
+async function handleRefresh() {
+  if (state.isRefreshing) return;
+  const btn = document.getElementById('refreshBtn');
+  const label = btn.querySelector('.btn-label');
+
+  state.isRefreshing = true;
+  btn.disabled = true;
+  btn.classList.add('is-loading');
+  label.textContent = 'Actualizando…';
+
+  try {
+    // Re-comprobar si el servidor local soporta captura en vivo
+    if (!state.canRefresh) {
+      state.canRefresh = await detectLocalApi();
+    }
+
+    if (state.canRefresh) {
+      showStatus(
+        'Capturando portadas de los 6 periódicos y recalculando temas… (~20 s)',
+        'info'
+      );
+      const res = await fetch('/api/refresh', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || `Error HTTP ${res.status}`);
+      }
+
+      state.index = await fetchJson('./data/index.json');
+      populateSnapshotSelect();
+      const firstFile = state.index.snapshots?.[0]?.file || '';
+      await loadSnapshot(firstFile);
+
+      showStatus(
+        `Portadas actualizadas (${formatDate(data.capturedAt)}): ${data.totalItems} titulares · ${data.sharedClusterCount} temas compartidos.`,
+        'success',
+        7000
+      );
+    } else {
+      showStatus('Recargando últimos datos publicados…', 'info');
+      state.index = await fetchJson('./data/index.json');
+      populateSnapshotSelect();
+      const firstFile = state.index.snapshots?.[0]?.file || '';
+      await loadSnapshot(firstFile);
+
+      const isLocal =
+        location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+      showStatus(
+        isLocal
+          ? 'Datos recargados desde disco. Para capturar portadas nuevas desde el botón, reinicia `npm run serve`.'
+          : `Datos recargados · Última captura: ${formatDate(state.snapshot?.capturedAt)}.`,
+        'success',
+        6000
+      );
+    }
+  } catch (err) {
+    showStatus(`Error al actualizar: ${err.message}`, 'error', 9000);
+  } finally {
+    state.isRefreshing = false;
+    btn.disabled = false;
+    btn.classList.remove('is-loading');
+    label.textContent = 'Actualizar';
+  }
+}
+
+async function init() {
+  bindEvents();
+  state.canRefresh = await detectLocalApi();
+  const refreshBtn = document.getElementById('refreshBtn');
+  if (refreshBtn && state.canRefresh) {
+    refreshBtn.title = 'Capturar ahora las 6 portadas en directo y reagrupar temas';
+  }
+  try {
+    state.index = await fetchJson('./data/index.json');
+    populateSnapshotSelect();
+    const firstFile = state.index.snapshots?.[0]?.file || '';
+    await loadSnapshot(firstFile);
+  } catch (err) {
+    document.getElementById('matrixView').innerHTML = `<div class="empty-state">
+      <strong>No se pudieron cargar los datos todavía.</strong><br/>
+      Ejecuta <code>npm run pipeline</code> para generar la primera captura.<br/>
+      <small>${esc(err.message)}</small>
+    </div>`;
+  }
+}
+
+init();
