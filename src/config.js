@@ -13,8 +13,8 @@ export const MAX_PORTADA_Y = 5400;
 /** Número máximo de titulares relevantes a conservar por periódico en cada snapshot. */
 export const MAX_ITEMS_PER_OUTLET = 35;
 
-/** Máximo de snapshots históricos conservados en docs/data/snapshots/ (~15 días a 6/día). */
-export const MAX_HISTORY_SNAPSHOTS = 90;
+/** Máximo de snapshots históricos conservados en docs/data/snapshots/ (~4 días a 48/día). */
+export const MAX_HISTORY_SNAPSHOTS = 192;
 
 export const OUTLETS = [
   {

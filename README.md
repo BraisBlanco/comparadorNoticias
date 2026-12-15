@@ -1,6 +1,6 @@
 # Radar de Portadas
 
-Prueba de concepto 100 % gratuita (GitHub Actions + GitHub Pages + embeddings locales en CPU) que captura cada **4 horas** las portadas de 6 periódicos españoles, mide la **relevancia visual** de cada titular (posición + tamaño en pantalla) y **agrupa semánticamente** los titulares que hablan de la misma noticia para detectar coincidencias y omisiones.
+Prueba de concepto 100 % gratuita (GitHub Actions + GitHub Pages + embeddings locales en CPU) que captura cada **30 minutos** las portadas de 6 periódicos españoles, mide la **relevancia visual** de cada titular (posición + tamaño en pantalla) y **agrupa semánticamente** los titulares que hablan de la misma noticia para detectar coincidencias y omisiones.
 
 ## Medios incluidos
 
@@ -37,4 +37,4 @@ Abre `http://localhost:4173` en tu navegador. Desde el botón **Actualizar** de 
 1. Crea un repositorio **público** en GitHub y sube este proyecto a la rama `main`.
 2. En **Settings → Pages**, selecciona **Deploy from a branch**, rama `main` y carpeta `/docs`.
 3. En **Settings → Actions → General → Workflow permissions**, asegúrate de tener habilitado **Read and write permissions** para que el workflow pueda guardar los snapshots en `docs/data/`.
-4. En la pestaña **Actions**, puedes lanzar manualmente **Capturar portadas cada 4 horas** (*Run workflow*) o dejar que se ejecute automáticamente cada 4 horas (`0 */4 * * *`).
+4. En la pestaña **Actions**, puedes lanzar manualmente **Capturar portadas cada 30 minutos** (*Run workflow*) o dejar que se ejecute automáticamente cada 30 minutos (`7,37 * * * *`).

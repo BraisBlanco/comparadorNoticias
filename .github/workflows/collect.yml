@@ -1,9 +1,9 @@
-name: Capturar portadas cada 4 horas
+name: Capturar portadas cada 30 minutos
 
 on:
   schedule:
-    # Minuto :17 en lugar de :00 para evitar picos de cola en GitHub Actions
-    - cron: '17 */4 * * *'
+    # Minutos :07 y :37 en lugar de :00/:30 para evitar picos de cola en GitHub Actions
+    - cron: '7,37 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -52,5 +52,6 @@ jobs:
             echo "Sin cambios en docs/data"
           else
             git commit -m "data: captura de portadas $(date -u +'%Y-%m-%d %H:%M UTC')"
+            git pull --rebase origin main
             git push
           fi

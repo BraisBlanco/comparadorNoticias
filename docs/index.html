@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Radar de Portadas — Monitor de prensa cada 4 horas</title>
+    <title>Radar de Portadas — Monitor de prensa cada 30 minutos</title>
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2318181b'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' font-family='Georgia,serif' fill='%23fafaf8'%3ER%3C/text%3E%3C/svg%3E"
@@ -15,7 +15,7 @@
       <div class="topbar-inner">
         <div class="brand">
           <h1>Radar de Portadas</h1>
-          <span class="brand-sub">Seguimiento cada 4h · Relevancia visual y temas compartidos</span>
+          <span class="brand-sub">Seguimiento cada 30 min · Relevancia visual y temas compartidos</span>
         </div>
 
         <div class="topbar-controls">
@@ -59,7 +59,7 @@
           <div>
             <h3>1. Captura visual real (1440×900)</h3>
             <p>
-              Cada 4 horas un navegador headless (Playwright) abre cada portada en escritorio,
+              Cada 30 minutos un navegador headless (Playwright) abre cada portada en escritorio,
               mide las cajas renderizadas (<code>x, y, ancho, alto</code>), el cuerpo de letra del
               titular y si lleva fotografía asociada dentro de los primeros 5.400 px de portada.
             </p>
