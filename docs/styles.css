@@ -968,6 +968,26 @@ body {
   padding: 8px;
 }
 
+.unavailable-cell {
+  color: #991b1b;
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+
+.apertura-unavailable-card {
+  background: #fef2f2;
+  border: 1px dashed #fca5a5;
+  border-radius: 8px;
+  padding: 18px 14px;
+  min-height: 175px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: #991b1b;
+}
+
 /* Vista Portadas (tarjetas por periódico) */
 .outlets-grid {
   display: grid;

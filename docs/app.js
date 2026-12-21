@@ -133,12 +133,18 @@ function renderKpis() {
   const outletPills = snap.outlets
     .map((o) => {
       const isErr = o.status !== 'ok';
+      const statusLabel =
+        o.status === 'blocked'
+          ? 'bloqueado'
+          : isErr
+            ? 'sin datos'
+            : `${o.itemCount}`;
       return `<span class="outlet-pill ${isErr ? 'error' : ''}" title="${esc(
         o.error || `${o.itemCount} titulares capturados en ${o.durationMs}ms`
       )}">
         <span class="outlet-dot" style="background:${esc(o.color)}"></span>
         <strong>${esc(o.name)}</strong>
-        <span>${isErr ? 'error' : `${o.itemCount}`}</span>
+        <span>${statusLabel}</span>
       </span>`;
     })
     .join('');
@@ -311,6 +317,15 @@ function renderMatrix() {
         .map((o) => {
           const items = c.byOutlet[o.outletId];
           if (!items || !items.length) {
+            if (o.status !== 'ok' || !o.itemCount) {
+              const reason =
+                o.status === 'blocked'
+                  ? 'Bloqueado (anti-bot)'
+                  : 'Sin datos en esta captura';
+              return `<td><div class="omitted-cell unavailable-cell" title="${esc(
+                o.error || reason
+              )}">${reason}</div></td>`;
+            }
             return `<td><div class="omitted-cell">No en portada</div></td>`;
           }
           return `<td>${renderStoryCard(items)}</td>`;
@@ -458,16 +473,17 @@ function renderAperturas() {
   const vpH = snap.viewport?.height || 900;
 
   // Extraer la noticia principal (#1 por relevancia) de cada periódico
-  let entries = snap.outlets
-    .map((o, idx) => {
-      const items = o.items || [];
-      if (!items.length) return { outlet: o, idx, main: null, cluster: null };
-      const sorted = [...items].sort((a, b) => a.prominenceRank - b.prominenceRank);
-      const main = sorted[0];
-      const cluster = getClusterForUrl(snap, main.url);
-      return { outlet: o, idx, main, cluster };
-    })
-    .filter((e) => e.main);
+  const allEntries = snap.outlets.map((o, idx) => {
+    const items = o.items || [];
+    if (!items.length) return { outlet: o, idx, main: null, cluster: null };
+    const sorted = [...items].sort((a, b) => a.prominenceRank - b.prominenceRank);
+    const main = sorted[0];
+    const cluster = getClusterForUrl(snap, main.url);
+    return { outlet: o, idx, main, cluster };
+  });
+
+  let entries = allEntries.filter((e) => e.main);
+  const unavailableOutlets = allEntries.filter((e) => !e.main).map((e) => e.outlet);
 
   if (!entries.length) {
     container.innerHTML = '<div class="empty-state">No hay aperturas disponibles en esta captura.</div>';
@@ -557,11 +573,34 @@ function renderAperturas() {
       })
       .join('');
 
+    const missingViewportHtml = unavailableOutlets
+      .map(
+        (o) => `<article class="viewport-card">
+          <div class="apertura-head-top">
+            <a class="apertura-outlet-name" href="${esc(safeUrl(o.url))}" target="_blank" rel="noopener noreferrer">
+              <span class="outlet-dot" style="background:${esc(o.color)}"></span>
+              ${esc(o.name)}
+            </a>
+            <span class="apertura-share-pill" style="background:#991b1b;">Sin datos</span>
+          </div>
+          <div class="apertura-unavailable-card" style="flex:1;border-top:3px solid ${esc(o.color)};">
+            <strong>No disponible en esta captura</strong>
+            <span>${esc(
+              o.error ||
+                (o.status === 'blocked'
+                  ? 'Bloqueado por protección anti-bot en el servidor de captura.'
+                  : 'El medio no devolvió titulares en esta ejecución.')
+            )}</span>
+          </div>
+        </article>`
+      )
+      .join('');
+
     container.innerHTML = `
       <div class="aperturas-scale-note">
         <span>Cada marco representa la primera pantalla de escritorio (<strong>${vpW}×${vpH}px</strong>) a idéntica escala. Los bloques grises muestran el resto de noticias visibles alrededor.</span>
       </div>
-      <div class="viewport-grid">${cardsHtml}</div>
+      <div class="viewport-grid">${cardsHtml}${missingViewportHtml}</div>
     `;
     bindAperturaJumpButtons(container);
     return;
@@ -663,13 +702,38 @@ function renderAperturas() {
     })
     .join('');
 
-  container.innerHTML = `
-    <div class="aperturas-scale-note">
-      <span><strong>Escala común: ${scalePct} %</strong> del tamaño real en escritorio (${vpW}×${vpH}px) — ancho, alto, imagen y cuerpo de letra están escalados con la misma proporción para los ${entries.length} medios.</span>
-      <span>1.000 px reales = ${Math.round(1000 * scale)} px aquí</span>
-    </div>
-    <div class="aperturas-scale-board">${unitsHtml}</div>
-  `;
+    const missingHtml = unavailableOutlets
+      .map(
+        (o) => `<div class="apertura-unit" style="width:260px;">
+          <div class="apertura-unit-head">
+            <div class="apertura-head-top">
+              <a class="apertura-outlet-name" href="${esc(safeUrl(o.url))}" target="_blank" rel="noopener noreferrer">
+                <span class="outlet-dot" style="background:${esc(o.color)}"></span>
+                ${esc(o.name)}
+              </a>
+              <span class="apertura-share-pill" style="background:#991b1b;">Sin datos</span>
+            </div>
+          </div>
+          <div class="apertura-unavailable-card" style="border-top:3px solid ${esc(o.color)};">
+            <strong>No disponible en esta captura</strong>
+            <span>${esc(
+              o.error ||
+                (o.status === 'blocked'
+                  ? 'Bloqueado por protección anti-bot en el servidor de captura.'
+                  : 'El medio no devolvió titulares en esta ejecución.')
+            )}</span>
+          </div>
+        </div>`
+      )
+      .join('');
+
+    container.innerHTML = `
+      <div class="aperturas-scale-note">
+        <span><strong>Escala común: ${scalePct} %</strong> del tamaño real en escritorio (${vpW}×${vpH}px) — ancho, alto, imagen y cuerpo de letra están escalados con la misma proporción para los ${entries.length} medios disponibles.</span>
+        <span>1.000 px reales = ${Math.round(1000 * scale)} px aquí</span>
+      </div>
+      <div class="aperturas-scale-board">${unitsHtml}${missingHtml}</div>
+    `;
 
   bindAperturaJumpButtons(container);
 }

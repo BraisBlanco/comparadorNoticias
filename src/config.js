@@ -21,6 +21,8 @@ export const OUTLETS = [
     id: 'elpais',
     name: 'El País',
     url: 'https://elpais.com/',
+    // Enlace oficial de edición España para evitar redirección a edición EE. UU. desde runners de GitHub Actions
+    captureUrl: 'https://elpais.com/s/setEspana.html',
     domain: 'elpais.com',
     color: '#1b6ca8',
   },

@@ -125,7 +125,10 @@ export async function clusterSnapshot(rawSnapshot, threshold = CLUSTER_SIMILARIT
   }
 
   const { clusters: indexGroups, sim } = agglomerativeCluster(vectors, threshold);
-  const allOutletIds = OUTLETS.map((o) => o.id);
+  // Solo contar como "omisión" a los medios que sí devolvieron titulares en esta captura
+  const availableOutletIds = rawSnapshot.outlets
+    .filter((o) => o.status === 'ok' && o.items.length > 0)
+    .map((o) => o.outletId);
 
   const clusters = indexGroups.map((indices, groupIdx) => {
     const members = indices.map((idx) => allItems[idx]);
@@ -141,7 +144,7 @@ export async function clusterSnapshot(rawSnapshot, threshold = CLUSTER_SIMILARIT
     }
 
     const outletIds = Object.keys(byOutlet);
-    const missingOutletIds = allOutletIds.filter((oid) => !byOutlet[oid]);
+    const missingOutletIds = availableOutletIds.filter((oid) => !byOutlet[oid]);
 
     // Métricas del clúster usando el titular principal de cada medio
     const primaryPerOutlet = outletIds.map((oid) => byOutlet[oid][0]);

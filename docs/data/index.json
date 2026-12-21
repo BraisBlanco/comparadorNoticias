@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-21T16:03:38.459Z",
+  "updatedAt": "2026-12-21T21:49:06.973Z",
   "outlets": [
     {
       "id": "elpais",
@@ -39,6 +39,22 @@
     }
   ],
   "snapshots": [
+    {
+      "id": "2026-12-21T21-49Z",
+      "capturedAt": "2026-12-21T21:49:06.973Z",
+      "file": "snapshots/2026-12-21T21-49Z.json",
+      "totalItems": 175,
+      "clusterCount": 121,
+      "sharedClusterCount": 19,
+      "outletCounts": {
+        "elpais": 27,
+        "eldiario": 33,
+        "elconfidencial": 30,
+        "vozpopuli": 31,
+        "larazon": 35,
+        "abc": 19
+      }
+    },
     {
       "id": "2026-12-21T16-03Z",
       "capturedAt": "2026-12-21T16:03:38.459Z",

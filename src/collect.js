@@ -51,7 +51,6 @@ async function launchBrowser() {
       '--no-sandbox',
       '--disable-setuid-sandbox',
       '--disable-dev-shm-usage',
-      '--disable-blink-features=AutomationControlled',
     ],
   };
 
@@ -487,8 +486,6 @@ export async function collectOutlet(browser, outlet) {
     viewport: VIEWPORT,
     locale: 'es-ES',
     timezoneId: 'Europe/Madrid',
-    userAgent:
-      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
   });
 
   const page = await context.newPage();
@@ -503,10 +500,12 @@ export async function collectOutlet(browser, outlet) {
   });
 
   try {
-    await page.goto(outlet.url, {
+    const targetUrl = outlet.captureUrl || outlet.url;
+    const response = await page.goto(targetUrl, {
       waitUntil: 'domcontentloaded',
       timeout: 35000,
     });
+    const httpStatus = response ? response.status() : null;
 
     // Esperar a que termine de pintar el layout inicial
     await page.waitForTimeout(2200);
@@ -531,12 +530,51 @@ export async function collectOutlet(browser, outlet) {
         outletName: outlet.name,
       }));
 
+    if (scored.length === 0) {
+      const diag = await page.evaluate(() => ({
+        title: (document.title || '').trim(),
+        url: location.href,
+        hasAntiBotFrame: Boolean(
+          document.querySelector(
+            'iframe[src*="captcha-delivery"], iframe[src*="datadome"], iframe[src*="turnstile"], iframe[src*="recaptcha"]'
+          )
+        ),
+        bodySample: (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 140),
+      }));
+
+      const looksBlocked =
+        httpStatus === 403 ||
+        httpStatus === 429 ||
+        diag.hasAntiBotFrame ||
+        /access denied|captcha|verify you are human|just a moment|attention required|datadome/i.test(
+          `${diag.title} ${diag.bodySample}`
+        );
+
+      return {
+        outletId: outlet.id,
+        name: outlet.name,
+        url: outlet.url,
+        color: outlet.color,
+        status: looksBlocked ? 'blocked' : 'empty',
+        httpStatus,
+        finalUrl: diag.url,
+        error: looksBlocked
+          ? `Bloqueado por protección anti-bot (HTTP ${httpStatus ?? '?'})`
+          : `Sin titulares extraídos (HTTP ${httpStatus ?? '?'}, título: "${diag.title.slice(0, 60)}")`,
+        itemCount: 0,
+        durationMs: Date.now() - startedAt,
+        items: [],
+      };
+    }
+
     return {
       outletId: outlet.id,
       name: outlet.name,
       url: outlet.url,
       color: outlet.color,
-      status: scored.length > 0 ? 'ok' : 'empty',
+      status: 'ok',
+      httpStatus,
+      finalUrl: page.url(),
       itemCount: scored.length,
       durationMs: Date.now() - startedAt,
       items: scored,
