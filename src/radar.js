@@ -42,11 +42,11 @@ export async function buildRadar() {
       for (const it of headlines) {
         let item = byUrl.get(it.url);
         if (!item) {
-          item = { outletId: o.outletId, url: it.url, firstSeen: Date.parse(s.capturedAt), seen: [] };
+          item = { outletId: o.outletId, url: it.url, firstSeen: Date.parse(s.capturedAt), seen: [], titles: new Map() };
           byUrl.set(it.url, item);
         }
-        // Los medios retocan titulares: se muestra el último
-        item.title = splitKicker(o.outletId, it.title).title;
+        const { title } = splitKicker(o.outletId, it.title);
+        item.titles.set(title, (item.titles.get(title) || 0) + it.prominence);
         item.subtitle = it.subtitle || item.subtitle || '';
         item.seen.push([c, it.prominence]);
         if (it === opener) capture.opener[o.outletId] = it.url;
@@ -56,6 +56,8 @@ export async function buildRadar() {
   });
 
   const items = [...byUrl.values()];
+  // Los medios retocan titulares: se usa el que más peso acumuló, no el último
+  for (const it of items) it.title = [...it.titles].sort((a, b) => b[1] - a[1])[0][0];
   const names = extractNames(items.map((it) => it.title));
   items.forEach((it, i) => {
     it.names = names[i];
