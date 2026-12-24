@@ -1,40 +1,46 @@
 # Radar de Portadas
 
-Prueba de concepto 100 % gratuita (GitHub Actions + GitHub Pages + embeddings locales en CPU) que captura cada **30 minutos** las portadas de 6 periódicos españoles, mide la **relevancia visual** de cada titular (posición + tamaño en pantalla) y **agrupa semánticamente** los titulares que hablan de la misma noticia para detectar coincidencias y omisiones.
+Compara a qué da importancia —y qué deja fuera— la portada de seis periódicos españoles: El País, elDiario.es, El Confidencial, Vozpópuli, La Razón y ABC.
 
-## Medios incluidos
+**Web:** https://braisblanco.github.io/comparadorNoticias/
 
-- **El País** (`elpais.com`)
-- **elDiario.es** (`eldiario.es`)
-- **El Confidencial** (`elconfidencial.com`)
-- **Vozpópuli** (`vozpopuli.com`)
-- **La Razón** (`larazon.es`)
-- **ABC** (`abc.es`)
+## Qué se puede ver
+
+| Vista | Pregunta que responde |
+| --- | --- |
+| **Temas** | ¿Cuánto espacio da cada medio a cada tema, en cuál falta y cómo lo titula cada uno? |
+| **Medio a medio** | ¿En qué se aparta un medio de los demás? Lo que infla, lo que minimiza y lo que solo cuenta él |
+| **Quién y qué** | ¿De qué personas, partidos y secciones habla más cada portada? |
+| **Portadas** | ¿Con qué abre cada medio, y con qué tamaño real? |
+
+Todo se puede mirar en la última captura, 24 horas, 3 días o 7 días, con o sin artículos de opinión.
 
 ## Cómo funciona
 
-1. **Captura visual (`src/collect.js`)**: Playwright abre cada portada en un viewport fijo de escritorio (`1440×900`), descarta banners de cookies y extrae los titulares visibles dentro de la zona de portada junto con su caja real (`x, y, width, height`), tamaño tipográfico (`fontSize`), entradilla y presencia de imagen.
-2. **Indicador de relevancia (`src/prominence.js`)**: Normalizado dentro de cada medio en una escala `0–100`:
-   - **Posición (55 %):** cercanía al arranque de portada y visibilidad *above the fold*.
-   - **Tamaño (45 %):** área del módulo en pantalla + cuerpo tipográfico relativo + fotografía asociada.
-   - Clasifica cada noticia en `Apertura`, `Destacada`, `Secundaria` o `Breve`.
-3. **Agrupación semántica (`src/cluster.js`)**: Calcula embeddings multilingües locales en CPU (`Xenova/paraphrase-multilingual-MiniLM-L12-v2`, sin APIs de pago) y aplica clustering aglomerativo para reunir los titulares que tratan la misma noticia y señalar qué medios la omiten.
-4. **Web estática (`docs/`)**: Lee los JSON generados en `docs/data/` y ofrece una **Matriz de Cobertura (Tema × Periódico)** con filtro de omisiones por medio, selector histórico de capturas y vista de portadas por periódico.
+1. **Captura** (`src/collect.js`): Playwright abre cada portada a 1440×900 y mide cada titular.
+2. **Relevancia** (`src/prominence.js`): 0–100 dentro de cada medio; 55 % posición y 45 % tamaño.
+3. **Temas** (`src/topics.js`): agrupa los titulares de los últimos 10 días combinando significado (embeddings locales) y nombres o palabras poco frecuentes en común.
+4. **Resumen** (`src/radar.js`): escribe `docs/data/radar.json`, el único fichero que necesita la web para comparar.
+5. **Comparación** (`docs/metrics.js`): calcula el **% de portada** (qué parte de su relevancia dedica cada medio a un tema) en el navegador.
+
+Un medio solo aparece como «no detectado» en un tema si se capturó su portada mientras otros llevaban el tema. Si no, aparece como «sin datos».
+
+## Limitaciones conocidas
+
+- **Frecuencia:** el workflow pide una captura cada 30 minutos, pero GitHub ejecuta los `schedule` cuando puede: hoy son unas 4–6 al día.
+- **El País** bloquea a menudo la captura automática, sobre todo desde los servidores de GitHub y a veces también desde una conexión normal. Sus huecos salen como «sin datos».
+- **Agrupación automática:** acierta la mayoría de las veces, no todas. Los umbrales de `src/config.js` se ajustaron con dos capturas etiquetadas a mano.
 
 ## Uso en local
 
 ```bash
 npm install
 npx playwright install chromium
-npm run pipeline
-npm run serve
+npm run serve      # http://localhost:4173, con botón «Capturar ahora»
 ```
 
-Abre `http://localhost:4173` en tu navegador. Desde el botón **Actualizar** de la barra superior puedes lanzar una nueva captura en directo cuando quieras (en GitHub Pages el mismo botón recarga la última captura publicada).
+Otros comandos: `npm run pipeline` (capturar y recalcular), `npm run radar` (recalcular sin capturar) y `npm test`.
 
-## Publicación gratuita en GitHub
+## Publicación
 
-1. Crea un repositorio **público** en GitHub y sube este proyecto a la rama `main`.
-2. En **Settings → Pages**, selecciona **Deploy from a branch**, rama `main` y carpeta `/docs`.
-3. En **Settings → Actions → General → Workflow permissions**, asegúrate de tener habilitado **Read and write permissions** para que el workflow pueda guardar los snapshots en `docs/data/`.
-4. En la pestaña **Actions**, puedes lanzar manualmente **Capturar portadas cada 30 minutos** (*Run workflow*) o dejar que se ejecute automáticamente cada 30 minutos (`7,37 * * * *`).
+GitHub Pages sirve la carpeta `/docs` de `main`. El workflow necesita permiso de escritura (**Settings → Actions → General → Workflow permissions**) para guardar cada captura.

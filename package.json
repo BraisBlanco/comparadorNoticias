@@ -3,11 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Monitor de portadas de periódicos españoles cada 30 minutos con métricas de relevancia y agrupación semántica.",
+  "description": "Monitor de portadas de periódicos españoles que compara a qué da importancia cada uno.",
   "scripts": {
     "collect": "node src/collect.js",
     "pipeline": "node src/pipeline.js",
-    "serve": "node src/serve.js"
+    "radar": "node src/radar.js",
+    "serve": "node src/serve.js",
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
     "@huggingface/transformers": "^3.8.1",

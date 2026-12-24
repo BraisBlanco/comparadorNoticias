@@ -139,7 +139,7 @@ async function extractHeadlinesFromPage(page, outlet) {
           if (
             pathLower === '/' ||
             pathLower.length < 12 ||
-            /\/(autor|autores|temas|tema|tags|tag|suscrip|newsletter|juegos|pasatiempos|hemeroteca|servicios|podcast|videos?)\b/.test(
+            /\/(autor|autores|redaccion|temas|tema|tags|tag|suscrip|newsletter|juegos|pasatiempos|hemeroteca|servicios|podcast|videos?)\b/.test(
               pathLower
             )
           ) {
@@ -432,7 +432,7 @@ async function extractHeadlinesFromPage(page, outlet) {
           for (const p of paras) {
             if (!isVisible(p) || p.contains(cand.h)) continue;
             const t = cleanText(p.innerText);
-            if (t.length >= 30 && t.length <= 320 && t !== cand.title) {
+            if (t.length >= 30 && t.length <= 320 && t !== cand.title && !/^elDiario\.es /.test(t)) {
               subtitle = t;
               break;
             }
@@ -524,11 +524,7 @@ export async function collectOutlet(browser, outlet) {
     const scored = scoreOutletItems(rawItems)
       .sort((a, b) => a.readingOrder - b.readingOrder)
       .slice(0, MAX_ITEMS_PER_OUTLET)
-      .map((item) => ({
-        ...item,
-        outletId: outlet.id,
-        outletName: outlet.name,
-      }));
+      .map(({ headlineY, aboveFold, relY, ...item }) => item);
 
     if (scored.length === 0) {
       const diag = await page.evaluate(() => ({
@@ -554,7 +550,6 @@ export async function collectOutlet(browser, outlet) {
         outletId: outlet.id,
         name: outlet.name,
         url: outlet.url,
-        color: outlet.color,
         status: looksBlocked ? 'blocked' : 'empty',
         httpStatus,
         finalUrl: diag.url,
@@ -571,7 +566,6 @@ export async function collectOutlet(browser, outlet) {
       outletId: outlet.id,
       name: outlet.name,
       url: outlet.url,
-      color: outlet.color,
       status: 'ok',
       httpStatus,
       finalUrl: page.url(),
@@ -584,7 +578,6 @@ export async function collectOutlet(browser, outlet) {
       outletId: outlet.id,
       name: outlet.name,
       url: outlet.url,
-      color: outlet.color,
       status: 'error',
       error: err.message.split('\n')[0],
       itemCount: 0,
@@ -606,7 +599,11 @@ export async function collectAllOutlets() {
     for (let i = 0; i < OUTLETS.length; i += 2) {
       const batch = OUTLETS.slice(i, i + 2);
       const batchResults = await Promise.all(
-        batch.map((outlet) => collectOutlet(browser, outlet))
+        batch.map(async (outlet) => {
+          const first = await collectOutlet(browser, outlet);
+          // Un fallo puntual de carga se reintenta una vez; un bloqueo, no
+          return ['error', 'empty'].includes(first.status) ? collectOutlet(browser, outlet) : first;
+        })
       );
       results.push(...batchResults);
     }

@@ -1,1032 +1,414 @@
+import {
+  againstOthers, nameTable, pickCaptures, sectionTable, selectPeriod, similarOutlets, topicTable,
+} from './metrics.js?v=2';
+import { ago, formatDate, h, link, pct, pct1, plural } from './dom.js?v=2';
+import { renderPortadas } from './portadas.js?v=2';
+
+const ACTIONS_URL = 'https://github.com/BraisBlanco/comparadorNoticias/actions/workflows/collect.yml';
+const VIEWS = ['temas', 'medios', 'agenda', 'portadas'];
+const PAGE = 20;
+
 const state = {
-  index: null,
-  snapshot: null,
-  canRefresh: false,
-  isRefreshing: false,
-  view: 'aperturas', // 'aperturas' | 'matrix' | 'outlets'
-  aperturasMode: 'scale', // 'scale' | 'viewport'
-  aperturasSort: 'size', // 'size' | 'outlets'
-  coverageFilter: 'shared', // 'shared' | 'consensus' | 'all' | 'exclusive'
-  omittedBy: '',
-  sortBy: 'impact', // 'impact' | 'coverage' | 'maxProminence'
+  radar: null,
+  view: 'temas',
+  hours: 24,
+  opinion: true,
+  outlet: null, // medio elegido en "Medio a medio"
+  sort: 'peso',
+  without: '',
   search: '',
-  outletSort: 'reading', // 'reading' | 'prominence'
-  outletsSearch: '',
+  open: undefined, // fila desplegada; undefined = la primera
+  limit: PAGE,
+  live: false, // servidor local con captura en directo
 };
+const $ = (id) => document.getElementById(id);
+const outletName = (id) => state.radar.outlets.find((o) => o.id === id).name;
+const fold = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
-let statusTimer = null;
+/* ---------- Mapa de calor (temas, secciones y nombres comparten componente) ---------- */
 
-const ACTIONS_WORKFLOW_URL =
-  'https://github.com/BraisBlanco/comparadorNoticias/actions/workflows/collect.yml';
+const STEPS = [1, 2.5, 5, 10, 18];
+const level = (share) => 1 + STEPS.filter((s) => share >= s).length;
 
-function showStatus(message, type = 'info', autoHideMs = 0, html = false) {
-  const banner = document.getElementById('statusBanner');
-  if (!banner) return;
-  if (statusTimer) {
-    clearTimeout(statusTimer);
-    statusTimer = null;
+function cellNode(cell, outlet) {
+  if (cell.state === 'nodata') {
+    return h('td', { class: 'cell nodata', 'data-tip': `${outletName(outlet)}|Sin datos: no se pudo capturar su portada en esos momentos` }, h('span', { class: 'sr' }, 'sin datos'));
   }
-  if (html) {
-    banner.innerHTML = message;
-  } else {
-    banner.textContent = message;
+  if (cell.state === 'no') {
+    return h('td', { class: 'cell absent', 'data-tip': `${outletName(outlet)}|No detectado en su portada` }, h('span', { 'aria-label': 'no detectado' }, '–'));
   }
-  banner.className = `status-banner ${type}`;
-  if (autoHideMs > 0) {
-    statusTimer = setTimeout(() => {
-      banner.classList.add('hidden');
-    }, autoHideMs);
+  const opened = cell.openings ? ` · abrió con ello en ${plural(cell.openings, 'captura', 'capturas')}` : '';
+  return h(
+    'td',
+    {
+      class: `cell heat l${level(cell.share)}`,
+      'data-tip': `${pct(cell.share)} % de la portada de ${outletName(outlet)}|${plural(cell.items.length, 'titular', 'titulares')}${opened}|«${cell.items[0].t}»`,
+    },
+    pct(cell.share),
+    cell.openings > 0 && h('span', { class: 'opened', 'aria-label': 'abrió portada' }, '★')
+  );
+}
+
+function detailCell(cell, outlet) {
+  const body =
+    cell.state === 'nodata'
+      ? h('p', { class: 'muted' }, 'Sin datos de su portada')
+      : cell.state === 'no'
+        ? h('p', { class: 'muted' }, 'No detectado en su portada')
+        : [
+            // El cuerpo de letra refleja el peso que tuvo el titular en su portada
+            h('p', { class: 'headline', style: { '--size': `${0.85 + (cell.items[0].peak / 100) * 0.28}rem` } }, link(cell.items[0].u, cell.items[0].t)),
+            cell.openings > 0 && h('p', { class: 'tagline' }, '★ Abrió portada'),
+            cell.items.length > 1 &&
+              h(
+                'details',
+                {},
+                h('summary', {}, `${cell.items.length - 1} más`),
+                h('ul', {}, cell.items.slice(1, 13).map((it) => h('li', {}, link(it.u, it.t), it.s === 'opinion' && h('span', { class: 'kind' }, ' Opinión'))))
+              ),
+          ];
+  return h('td', { class: `dcell ${cell.state}` }, h('span', { class: 'dname' }, outletName(outlet)), body);
+}
+
+function heatTable({ rows, period, firstCol, openKey, onToggle }) {
+  const outlets = state.radar.outlets;
+  const n = period.captures.length;
+  return h(
+    'table',
+    { class: 'heatmap' },
+    h(
+      'thead',
+      {},
+      h(
+        'tr',
+        {},
+        h('th', { scope: 'col', class: 'first' }, firstCol),
+        outlets.map((o) => {
+          const v = period.valid[o.id].length;
+          return h(
+            'th',
+            { scope: 'col', class: v ? '' : 'off' },
+            h('span', { class: 'long' }, o.name),
+            h('span', { class: 'short' }, o.short),
+            v < n && h('small', {}, v ? `${v} de ${n} capturas` : 'sin datos')
+          );
+        })
+      )
+    ),
+    h(
+      'tbody',
+      {},
+      rows.flatMap((r) => {
+        const open = r.key === openKey;
+        const main = h(
+          'tr',
+          { class: `row${open ? ' open' : ''}`, onclick: () => onToggle(open ? null : r.key) },
+          h(
+            'th',
+            { scope: 'row', class: 'first' },
+            h('button', { type: 'button', 'aria-expanded': String(open) }, r.label)
+          ),
+          outlets.map((o) => cellNode(r.cells[o.id], o.id))
+        );
+        return open
+          ? [main, h('tr', { class: 'detail' }, h('td', { class: 'first' }, h('p', { class: 'muted' }, 'Su titular más destacado sobre esto')), outlets.map((o) => detailCell(r.cells[o.id], o.id)))]
+          : [main];
+      })
+    )
+  );
+}
+
+const legend = () =>
+  h(
+    'p',
+    { class: 'legend' },
+    h('span', {}, '% de portada: menos ', ...[1, 2, 3, 4, 5, 6].map((l) => h('i', { class: `sw l${l}` })), ' más'),
+    h('span', {}, h('b', {}, '★'), ' abrió portada con ello'),
+    h('span', {}, h('b', {}, '–'), ' no detectado'),
+    h('span', {}, h('i', { class: 'sw nodata' }), ' sin datos')
+  );
+
+/* ---------- Vista: Temas ---------- */
+
+function renderTemas(root, period) {
+  const all = topicTable(period);
+  const shared = all.filter((r) => r.coverage >= 2);
+  const q = fold(state.search.trim());
+  let rows = q
+    ? all.filter((r) => fold([r.label, ...Object.values(r.cells).flatMap((c) => c.items.map((i) => i.t))].join(' ')).includes(q))
+    : shared;
+  if (state.without) rows = rows.filter((r) => r.cells[state.without].state === 'no');
+  rows.sort(state.sort === 'peso' ? (a, b) => b.mean - a.mean : (a, b) => b.spread - a.spread);
+  if (state.open === undefined) state.open = rows[0]?.key ?? null;
+
+  const select = h(
+    'select',
+    { id: 'without', onchange: (e) => update({ without: e.target.value, open: undefined, limit: PAGE }) },
+    h('option', { value: '' }, 'cualquiera'),
+    state.radar.outlets.map((o) => h('option', { value: o.id, selected: o.id === state.without }, o.name))
+  );
+  const seg = (id, text) =>
+    h('button', { type: 'button', 'aria-pressed': String(state.sort === id), onclick: () => update({ sort: id, open: undefined, limit: PAGE }) }, text);
+
+  root.append(
+    h('div', { class: 'intro' }, h('h2', {}, 'A qué da importancia cada portada'), h('p', {}, 'Cuanto más intenso el color, más espacio le dedica. Pulsa un tema para comparar los titulares.')),
+    h(
+      'div',
+      { class: 'tools' },
+      h('div', { class: 'seg', role: 'group', 'aria-label': 'Orden' }, seg('peso', 'Más importantes'), seg('spread', 'Más desiguales')),
+      h('label', {}, 'Falta en ', select),
+      h('input', {
+        type: 'search', id: 'search', placeholder: 'Buscar tema o palabra', 'aria-label': 'Buscar tema o palabra', value: state.search,
+        oninput: (e) => update({ search: e.target.value, open: undefined, limit: PAGE }),
+      })
+    )
+  );
+  if (!rows.length) {
+    root.append(h('p', { class: 'empty' }, 'Ningún tema coincide con estos filtros.'));
+    return;
+  }
+  root.append(
+    legend(),
+    heatTable({ rows: rows.slice(0, state.limit), period, firstCol: q ? 'Tema' : 'Tema (en 2 medios o más)', openKey: state.open, onToggle: (open) => update({ open }) }),
+    rows.length > state.limit
+      ? h('button', { type: 'button', class: 'more', onclick: () => update({ limit: state.limit + PAGE }) }, `Ver más temas (${rows.length - state.limit})`)
+      : ''
+  );
+}
+
+/* ---------- Vista: Medio a medio ---------- */
+
+function compareBars(rows, outlet, max, empty) {
+  if (!rows.length) return h('p', { class: 'muted' }, empty);
+  const bar = (cls, value, label) =>
+    h('div', { class: `bar ${cls}` }, value > 0 && h('span', { class: 'fill', style: { '--w': `${(value / max) * 100}%` } }), h('span', { class: 'val' }, `${pct1(value)} %`), h('span', { class: 'sr' }, label));
+  return h(
+    'ul',
+    { class: 'bars' },
+    rows.map((r) =>
+      h(
+        'li',
+        {},
+        h('button', { type: 'button', class: 'linkish', onclick: () => goToTopic(r.key) }, r.label),
+        bar('own', r.own, outletName(outlet)),
+        bar('rest', r.others, 'media del resto')
+      )
+    )
+  );
+}
+
+function renderMedios(root, period) {
+  const { outlets } = state.radar;
+  const id = outlets.some((o) => o.id === state.outlet) ? state.outlet : (outlets.find((o) => period.valid[o.id].length) || outlets[0]).id;
+  const name = outletName(id);
+  root.append(
+    h('div', { class: 'intro' }, h('h2', {}, 'En qué se diferencia cada medio'), h('p', {}, 'Su portada frente a la media de los demás.')),
+    h('div', { class: 'seg outlets', role: 'group', 'aria-label': 'Medio' }, outlets.map((o) => h('button', { type: 'button', 'aria-pressed': String(o.id === id), onclick: () => update({ outlet: o.id }) }, o.name)))
+  );
+  if (!period.valid[id].length) {
+    root.append(h('p', { class: 'empty' }, `No hay ninguna portada de ${name} en este periodo. Prueba con uno más largo.`));
+    return;
+  }
+
+  const rows = topicTable(period);
+  const shared = rows.filter((r) => r.coverage >= 2);
+  const diff = againstOthers(shared, id);
+  const more = diff.filter((r) => r.diff > 0.3).sort((a, b) => b.diff - a.diff).slice(0, 7);
+  const less = diff.filter((r) => r.diff < -0.3).sort((a, b) => a.diff - b.diff).slice(0, 7);
+  const max = Math.max(1, ...[...more, ...less].flatMap((r) => [r.own, r.others]));
+  const only = rows
+    .filter((r) => r.coverage === 1 && r.cells[id].state === 'yes' && r.known >= 3)
+    .sort((a, b) => b.cells[id].share - a.cells[id].share)
+    .slice(0, 8);
+  const similar = similarOutlets(shared, id, period);
+
+  // Con menos de 3 días, una sola noticia decide el parecido
+  if (state.hours >= 72 && similar.length > 1 && similar[0].score > 0.1 && similar.at(-1).score < -0.1) {
+    root.append(
+      h('p', { class: 'lede' }, 'Las prioridades más parecidas a las suyas son las de ', h('strong', {}, similar[0].name), '; las más distintas, las de ', h('strong', {}, similar.at(-1).name), '.')
+    );
+  }
+  root.append(
+    h('p', { class: 'legend' }, h('span', {}, h('i', { class: 'sw own' }), ` ${name}`), h('span', {}, h('i', { class: 'sw rest' }), ' Media del resto'), h('span', {}, '% de portada')),
+    h(
+      'div',
+      { class: 'cols' },
+      h('section', {}, h('h3', {}, 'Le da más espacio que el resto'), compareBars(more, id, max, 'Nada destaca en este periodo.')),
+      h('section', {}, h('h3', {}, 'Le da menos espacio, o ninguno'), compareBars(less, id, max, 'Nada destaca en este periodo.'))
+    ),
+    h(
+      'div',
+      { class: 'cols' },
+      h(
+        'section',
+        {},
+        h('h3', {}, 'Solo está en su portada'),
+        only.length
+          ? h('ul', { class: 'list' }, only.map((r) => h('li', {}, link(r.cells[id].items[0].u, r.cells[id].items[0].t), r.cells[id].items[0].s === 'opinion' && h('span', { class: 'kind' }, ' Opinión'))))
+          : h('p', { class: 'muted' }, 'Ningún tema propio en este periodo.')
+      ),
+      h(
+        'section',
+        {},
+        h('h3', {}, 'De quién habla más que el resto'),
+        compareNames(period, id)
+      )
+    )
+  );
+}
+
+function compareNames(period, id) {
+  const rows = againstOthers(nameTable(period), id).filter((r) => r.diff > 0.3 && r.cells[id].items.length >= 2).sort((a, b) => b.diff - a.diff).slice(0, 7);
+  const max = Math.max(1, ...rows.flatMap((r) => [r.own, r.others]));
+  const node = compareBars(rows, id, max, 'Nadie destaca en este periodo.');
+  node.querySelectorAll?.('button').forEach((b, i) => b.replaceWith(h('span', {}, rows[i].label)));
+  return node;
+}
+
+function goToTopic(key) {
+  const label = state.radar.topics[key].label;
+  Object.assign(state, { search: label, without: '', open: key, limit: PAGE });
+  location.hash = 'temas';
+}
+
+/* ---------- Vista: Quién y qué ---------- */
+
+function renderAgenda(root, period) {
+  const names = nameTable(period).filter((r) => r.coverage >= 2).sort((a, b) => b.mean - a.mean).slice(0, 18);
+  const order = new Map(state.radar.sections.map((s, i) => [s.id, i]));
+  const sections = sectionTable(period).sort((a, b) => order.get(a.key) - order.get(b.key));
+  const keyed = (prefix, rows) => rows.map((r) => ({ ...r, key: `${prefix}:${r.key}` }));
+  const onToggle = (open) => update({ open });
+  root.append(
+    h('div', { class: 'intro' }, h('h2', {}, 'De quién hablan'), h('p', {}, 'Parte de la portada cuyos titulares nombran a cada persona, partido o institución. Pulsa una fila para leerlos.')),
+    legend(),
+    heatTable({ rows: keyed('n', names), period, firstCol: 'Nombre', openKey: state.open, onToggle }),
+    h('div', { class: 'intro' }, h('h2', {}, 'De qué hablan'), h('p', {}, 'Reparto de cada portada por secciones, según las clasifica el propio medio.')),
+    heatTable({ rows: keyed('s', sections), period, firstCol: 'Sección', openKey: state.open, onToggle })
+  );
+}
+
+/* ---------- Estructura común ---------- */
+
+function renderFreshness(period) {
+  const last = state.radar.captures.at(-1);
+  const n = period.captures.length;
+  $('freshness').textContent = `Última captura: ${formatDate(last.t)} (${ago(last.t)})${n > 1 && state.view !== 'portadas' ? ` · ${n} capturas en el periodo` : ''}`;
+}
+
+function render() {
+  if (!state.radar) return;
+  const root = $('view');
+  const focus = document.activeElement?.id;
+  const caret = document.activeElement?.selectionStart;
+  const isPortadas = state.view === 'portadas';
+
+  document.querySelectorAll('.tabs a').forEach((a) => {
+    if (a.dataset.view === state.view) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
+  document.querySelectorAll('#range button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.hours === state.hours)));
+  $('range').hidden = isPortadas;
+  $('opinionBox').hidden = isPortadas;
+
+  const period = selectPeriod(state.radar, pickCaptures(state.radar, state.hours), { opinion: state.opinion });
+  renderFreshness(period);
+  hideTip();
+  const next = document.createElement('div');
+  if (isPortadas) renderPortadas(next, state.radar, goToTopic);
+  else ({ temas: renderTemas, medios: renderMedios, agenda: renderAgenda })[state.view](next, period);
+  root.replaceChildren(...next.childNodes);
+
+  if (focus && focus !== document.activeElement?.id && $(focus)) {
+    $(focus).focus({ preventScroll: true });
+    if (focus === 'search') $(focus).setSelectionRange(caret, caret);
   }
 }
 
-const TIER_LABELS = {
-  apertura: 'Apertura',
-  destacada: 'Destacada',
-  secundaria: 'Secundaria',
-  breve: 'Breve',
-};
+function update(patch) {
+  Object.assign(state, patch);
+  render();
+}
 
-const dateFmt = new Intl.DateTimeFormat('es-ES', {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-  timeZone: 'Europe/Madrid',
+/* ---------- Información al pasar por una celda ---------- */
+
+const tip = $('tip');
+function hideTip() {
+  tip.hidden = true;
+}
+document.addEventListener('pointermove', (e) => {
+  const cell = e.pointerType === 'mouse' && e.target.closest?.('[data-tip]');
+  if (!cell) return hideTip();
+  const [title, ...lines] = cell.dataset.tip.split('|');
+  tip.replaceChildren(h('strong', {}, title), ...lines.map((l) => h('span', {}, l)));
+  tip.hidden = false;
+  const { width, height } = tip.getBoundingClientRect();
+  tip.style.left = `${Math.min(e.clientX + 14, innerWidth - width - 8)}px`;
+  tip.style.top = `${e.clientY + height + 24 > innerHeight ? e.clientY - height - 12 : e.clientY + 18}px`;
 });
 
-function esc(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+/* ---------- Datos ---------- */
+
+function notify(...content) {
+  $('notice').replaceChildren(...content);
+  $('notice').hidden = !content.length;
 }
 
-function safeUrl(raw) {
-  try {
-    const u = new URL(raw);
-    return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : '#';
-  } catch {
-    return '#';
-  }
+async function loadRadar() {
+  const res = await fetch('./data/radar.json', { cache: 'no-cache' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  state.radar = await res.json();
 }
 
-function formatDate(iso) {
-  if (!iso) return '—';
-  try {
-    return dateFmt.format(new Date(iso));
-  } catch {
-    return iso;
-  }
-}
-
-async function fetchJson(url) {
-  const sep = url.includes('?') ? '&' : '?';
-  const res = await fetch(`${url}${sep}t=${Date.now()}`, { cache: 'no-store' });
-  if (!res.ok) throw new Error(`HTTP ${res.status} al cargar ${url}`);
-  return await res.json();
-}
-
-function populateSnapshotSelect() {
-  const select = document.getElementById('snapshotSelect');
-  const snapshots = state.index?.snapshots || [];
-  if (!snapshots.length) {
-    select.innerHTML = '<option value="">Sin capturas todavía</option>';
-    return;
-  }
-  select.innerHTML = snapshots
-    .map(
-      (s, i) =>
-        `<option value="${esc(s.file)}">${i === 0 ? 'Última · ' : ''}${esc(
-          formatDate(s.capturedAt)
-        )} (${s.sharedClusterCount} temas comp.)</option>`
-    )
-    .join('');
-}
-
-function populateOmittedSelect() {
-  const select = document.getElementById('omittedBySelect');
-  const outlets = state.snapshot?.outlets || state.index?.outlets || [];
-  const current = state.omittedBy;
-  select.innerHTML =
-    '<option value="">Omitido por: cualquiera</option>' +
-    outlets
-      .map(
-        (o) =>
-          `<option value="${esc(o.outletId || o.id)}">Omitido por: ${esc(
-            o.name
-          )}</option>`
-      )
-      .join('');
-  select.value = current;
-}
-
-function renderKpis() {
-  const el = document.getElementById('kpiStrip');
-  const snap = state.snapshot;
-  if (!snap) {
-    el.innerHTML = '';
-    return;
-  }
-
-  const consensusCount = snap.clusters.filter((c) => c.coverageCount >= 3).length;
-
-  const outletPills = snap.outlets
-    .map((o) => {
-      const isErr = o.status !== 'ok';
-      const statusLabel =
-        o.status === 'blocked'
-          ? 'bloqueado'
-          : isErr
-            ? 'sin datos'
-            : `${o.itemCount}`;
-      return `<span class="outlet-pill ${isErr ? 'error' : ''}" title="${esc(
-        o.error || `${o.itemCount} titulares capturados en ${o.durationMs}ms`
-      )}">
-        <span class="outlet-dot" style="background:${esc(o.color)}"></span>
-        <strong>${esc(o.name)}</strong>
-        <span>${statusLabel}</span>
-      </span>`;
-    })
-    .join('');
-
-  el.innerHTML = `
-    <div class="kpi-cards">
-      <div class="kpi-card">
-        <span class="kpi-value">${esc(formatDate(snap.capturedAt))}</span>
-        <span class="kpi-label">Captura (Madrid)</span>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-value">${snap.clustering.totalItems}</span>
-        <span class="kpi-label">Titulares en portada</span>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-value">${snap.clustering.sharedClusterCount}</span>
-        <span class="kpi-label">Temas compartidos (≥2)</span>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-value">${consensusCount}</span>
-        <span class="kpi-label">Consenso amplio (≥3)</span>
-      </div>
-    </div>
-    <div class="outlet-status-pills">${outletPills}</div>
-  `;
-}
-
-function renderStoryCard(items) {
-  const main = items[0];
-  const extras = items.slice(1);
-  const tier = main.tier || 'breve';
-  const tierLabel = TIER_LABELS[tier] || tier;
-
-  const extraHtml = extras.length
-    ? `<details class="extra-related">
-        <summary>+${extras.length} relacionada${extras.length > 1 ? 's' : ''} en portada</summary>
-        <ul>
-          ${extras
-            .map(
-              (ex) => `<li>
-                <a href="${esc(safeUrl(ex.url))}" target="_blank" rel="noopener noreferrer">
-                  [${ex.prominence}] ${esc(ex.title)}
-                </a>
-              </li>`
-            )
-            .join('')}
-        </ul>
-      </details>`
-    : '';
-
-  const tooltip = `Relevancia ${main.prominence}/100 · Posición: ${main.positionScore}/100 (y=${main.box.y}px) · Tamaño: ${main.sizeScore}/100 (${main.box.width}×${main.box.height}px, fuente ${main.fontSize}px, ${main.screenSharePct}% pantalla)`;
-
-  return `
-    <div class="story-cell" title="${esc(tooltip)}">
-      <div class="story-header">
-        <span class="tier-badge tier-${esc(tier)}">${esc(tierLabel)} ${main.prominence}</span>
-        <span class="rank-tag">#${main.prominenceRank}</span>
-      </div>
-      <div class="prominence-bar-track">
-        <div class="prominence-bar-fill fill-${esc(tier)}" style="width:${main.prominence}%"></div>
-      </div>
-      <a class="story-link" href="${esc(safeUrl(main.url))}" target="_blank" rel="noopener noreferrer">
-        ${esc(main.title)}
-      </a>
-      <div class="story-metrics">
-        <span>Pos ${main.positionScore}</span>
-        <span>Tam ${main.sizeScore}</span>
-        <span>${main.fontSize}px</span>
-        <span>${main.screenSharePct}%</span>
-        ${main.hasImage ? '<span>📷</span>' : ''}
-      </div>
-      ${extraHtml}
-    </div>
-  `;
-}
-
-function getFilteredClusters() {
-  const snap = state.snapshot;
-  if (!snap) return [];
-
-  const q = state.search.trim().toLowerCase();
-
-  let list = snap.clusters.filter((c) => {
-    if (state.coverageFilter === 'shared' && c.coverageCount < 2) return false;
-    if (state.coverageFilter === 'consensus' && c.coverageCount < 3) return false;
-    if (state.coverageFilter === 'exclusive' && c.coverageCount !== 1) return false;
-
-    if (state.omittedBy) {
-      // Para analizar omisiones, interesan temas que SÍ cubren otros medios pero falta el seleccionado
-      if (!c.missingOutletIds.includes(state.omittedBy)) return false;
-    }
-
-    if (q) {
-      const hay = [
-        c.topicTitle,
-        ...Object.values(c.byOutlet)
-          .flat()
-          .flatMap((it) => [it.title, it.subtitle || '']),
-      ]
-        .join(' ')
-        .toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-
-    return true;
-  });
-
-  list = [...list].sort((a, b) => {
-    if (state.sortBy === 'coverage') {
-      if (b.coverageCount !== a.coverageCount) return b.coverageCount - a.coverageCount;
-      return b.totalImpact - a.totalImpact;
-    }
-    if (state.sortBy === 'maxProminence') {
-      if (b.maxProminence !== a.maxProminence) return b.maxProminence - a.maxProminence;
-      return b.totalImpact - a.totalImpact;
-    }
-    // default: impact
-    if (b.totalImpact !== a.totalImpact) return b.totalImpact - a.totalImpact;
-    return b.coverageCount - a.coverageCount;
-  });
-
-  return list;
-}
-
-function renderMatrix() {
-  const container = document.getElementById('matrixView');
-  const snap = state.snapshot;
-  if (!snap) return;
-
-  const outlets = snap.outlets;
-  const clusters = getFilteredClusters();
-
-  if (!clusters.length) {
-    container.innerHTML = `<div class="empty-state">
-      No hay temas que coincidan con los filtros actuales. Prueba a cambiar el filtro de cobertura o limpiar la búsqueda.
-    </div>`;
-    return;
-  }
-
-  const headCells = outlets
-    .map(
-      (o) => `<th>
-        <div class="outlet-th-inner">
-          <span class="outlet-dot" style="background:${esc(o.color)}"></span>
-          <a href="${esc(safeUrl(o.url))}" target="_blank" rel="noopener noreferrer">${esc(o.name)}</a>
-        </div>
-      </th>`
-    )
-    .join('');
-
-  const rowsHtml = clusters
-    .map((c) => {
-      const covClass =
-        c.coverageCount >= 4
-          ? 'coverage-high'
-          : c.coverageCount >= 2
-            ? 'coverage-mid'
-            : '';
-
-      const dotsHtml = outlets
-        .map((o) => {
-          const has = Boolean(c.byOutlet[o.outletId]);
-          return `<span class="cov-dot" title="${esc(o.name)}: ${
-            has ? 'En portada' : 'Omitido'
-          }" style="${has ? `background:${esc(o.color)}` : ''}"></span>`;
-        })
-        .join('');
-
-      const outletTds = outlets
-        .map((o) => {
-          const items = c.byOutlet[o.outletId];
-          if (!items || !items.length) {
-            if (o.status !== 'ok' || !o.itemCount) {
-              const reason =
-                o.status === 'blocked'
-                  ? 'Bloqueado (anti-bot)'
-                  : 'Sin datos en esta captura';
-              return `<td><div class="omitted-cell unavailable-cell" title="${esc(
-                o.error || reason
-              )}">${reason}</div></td>`;
-            }
-            return `<td><div class="omitted-cell">No en portada</div></td>`;
-          }
-          return `<td>${renderStoryCard(items)}</td>`;
-        })
-        .join('');
-
-      return `<tr>
-        <td class="col-topic">
-          <div class="topic-title">${esc(c.topicTitle)}</div>
-          <div class="topic-meta">
-            <span class="meta-chip ${covClass}">${c.coverageCount}/${outlets.length} medios</span>
-            <span class="meta-chip">Impacto ${c.totalImpact}</span>
-            ${
-              c.totalItems > 1
-                ? `<span class="meta-chip" title="Similitud semántica media del grupo">sim ${c.avgSimilarity}</span>`
-                : ''
-            }
-          </div>
-          <div class="coverage-dots">${dotsHtml}</div>
-        </td>
-        ${outletTds}
-      </tr>`;
-    })
-    .join('');
-
-  container.innerHTML = `
-    <div class="matrix-wrap">
-      <table class="matrix-table">
-        <thead>
-          <tr>
-            <th class="col-topic">Tema (${clusters.length})</th>
-            ${headCells}
-          </tr>
-        </thead>
-        <tbody>
-          ${rowsHtml}
-        </tbody>
-      </table>
-    </div>
-  `;
-}
-
-function renderOutletsView() {
-  const container = document.getElementById('outletsView');
-  const snap = state.snapshot;
-  if (!snap) return;
-
-  // Mapa rápido url -> cobertura del clúster
-  const urlCoverage = new Map();
-  for (const c of snap.clusters) {
-    for (const items of Object.values(c.byOutlet)) {
-      for (const it of items) {
-        urlCoverage.set(it.url, c.coverageCount);
-      }
-    }
-  }
-
-  const q = state.outletsSearch.trim().toLowerCase();
-
-  const colsHtml = snap.outlets
-    .map((o) => {
-      let items = [...(o.items || [])];
-      if (q) {
-        items = items.filter((it) =>
-          `${it.title} ${it.subtitle || ''}`.toLowerCase().includes(q)
-        );
-      }
-      items.sort((a, b) =>
-        state.outletSort === 'prominence'
-          ? b.prominence - a.prominence
-          : a.readingOrder - b.readingOrder
-      );
-
-      const listHtml = items.length
-        ? items
-            .map((it) => {
-              const cov = urlCoverage.get(it.url) || 1;
-              const tier = it.tier || 'breve';
-              return `<li class="outlet-col-item">
-                <div class="story-header">
-                  <span class="tier-badge tier-${esc(tier)}">${esc(
-                    TIER_LABELS[tier] || tier
-                  )} ${it.prominence}</span>
-                  <span class="rank-tag">Orden #${it.readingOrder} · Rel #${it.prominenceRank}</span>
-                </div>
-                <div class="prominence-bar-track">
-                  <div class="prominence-bar-fill fill-${esc(tier)}" style="width:${it.prominence}%"></div>
-                </div>
-                <a class="story-link" href="${esc(safeUrl(it.url))}" target="_blank" rel="noopener noreferrer">
-                  ${esc(it.title)}
-                </a>
-                ${
-                  it.subtitle
-                    ? `<p class="item-subtitle">${esc(it.subtitle)}</p>`
-                    : ''
-                }
-                <div class="story-metrics">
-                  <span>Pos ${it.positionScore} (y:${it.box.y}px)</span>
-                  <span>Tam ${it.sizeScore} (${it.box.width}×${it.box.height})</span>
-                  <span>${it.fontSize}px</span>
-                  <span>${it.screenSharePct}% pant.</span>
-                  ${it.hasImage ? '<span>📷</span>' : ''}
-                  ${
-                    cov >= 2
-                      ? `<span style="background:#dcfce7;color:#166534;font-weight:600">En ${cov}/${snap.outlets.length} medios</span>`
-                      : ''
-                  }
-                </div>
-              </li>`;
-            })
-            .join('')
-        : `<li class="outlet-col-item" style="color:var(--ink-muted)">Sin titulares disponibles.</li>`;
-
-      return `<article class="outlet-column">
-        <div class="outlet-col-header" style="border-top: 3px solid ${esc(o.color)}">
-          <h2>
-            <span class="outlet-dot" style="background:${esc(o.color)}"></span>
-            ${esc(o.name)}
-          </h2>
-          <span class="meta-chip">${items.length} titulares</span>
-        </div>
-        <ol class="outlet-col-list">${listHtml}</ol>
-      </article>`;
-    })
-    .join('');
-
-  container.innerHTML = `<div class="outlets-grid">${colsHtml}</div>`;
-}
-
-function getClusterForUrl(snap, url) {
-  for (const c of snap.clusters) {
-    for (const items of Object.values(c.byOutlet)) {
-      if (items.some((it) => it.url === url)) return c;
-    }
-  }
-  return null;
-}
-
-function renderAperturas() {
-  const container = document.getElementById('aperturasView');
-  const snap = state.snapshot;
-  if (!snap) return;
-
-  const vpW = snap.viewport?.width || 1440;
-  const vpH = snap.viewport?.height || 900;
-
-  // Extraer la noticia principal (#1 por relevancia) de cada periódico
-  const allEntries = snap.outlets.map((o, idx) => {
-    const items = o.items || [];
-    if (!items.length) return { outlet: o, idx, main: null, cluster: null };
-    const sorted = [...items].sort((a, b) => a.prominenceRank - b.prominenceRank);
-    const main = sorted[0];
-    const cluster = getClusterForUrl(snap, main.url);
-    return { outlet: o, idx, main, cluster };
-  });
-
-  let entries = allEntries.filter((e) => e.main);
-  const unavailableOutlets = allEntries.filter((e) => !e.main).map((e) => e.outlet);
-
-  if (!entries.length) {
-    container.innerHTML = '<div class="empty-state">No hay aperturas disponibles en esta captura.</div>';
-    return;
-  }
-
-  if (state.aperturasSort === 'size') {
-    entries.sort((a, b) => {
-      if (b.main.screenSharePct !== a.main.screenSharePct) {
-        return b.main.screenSharePct - a.main.screenSharePct;
-      }
-      return b.main.prominence - a.main.prominence;
-    });
-  } else {
-    entries.sort((a, b) => a.idx - b.idx);
-  }
-
-  if (state.aperturasMode === 'viewport') {
-    const cardsHtml = entries
-      .map(({ outlet, main, cluster }) => {
-        const cov = cluster ? cluster.coverageCount : 1;
-        const items = outlet.items || [];
-        const minY = Math.min(...items.map((it) => it.box.y));
-
-        // Cajas fantasma del resto de titulares de la primera pantalla
-        const ghostsHtml = items
-          .filter((it) => it.url !== main.url)
-          .filter((it) => it.box.y - minY < vpH * 0.92)
-          .slice(0, 10)
-          .map((it) => {
-            const left = Math.max(0, Math.min(96, (it.box.x / vpW) * 100));
-            const top = Math.max(9, Math.min(94, 9 + ((it.box.y - minY) / vpH) * 90));
-            const width = Math.max(4, Math.min(100 - left, (it.box.width / vpW) * 100));
-            const height = Math.max(4, Math.min(100 - top, (it.box.height / vpH) * 90));
-            return `<div class="viewport-ghost" style="left:${left.toFixed(1)}%;top:${top.toFixed(1)}%;width:${width.toFixed(1)}%;height:${height.toFixed(1)}%;"></div>`;
-          })
-          .join('');
-
-        const hLeft = Math.max(1, Math.min(92, (main.box.x / vpW) * 100));
-        const hTop = Math.max(9.5, Math.min(82, 9.5 + ((main.box.y - minY) / vpH) * 89));
-        const hWidth = Math.max(14, Math.min(99 - hLeft, (main.box.width / vpW) * 100));
-        const hHeight = Math.max(14, Math.min(99 - hTop, (main.box.height / vpH) * 89));
-        const imgSrc = main.imageUrl ? safeUrl(main.imageUrl) : '';
-
-        return `<article class="viewport-card">
-          <div class="apertura-head-top">
-            <a class="apertura-outlet-name" href="${esc(safeUrl(outlet.url))}" target="_blank" rel="noopener noreferrer">
-              <span class="outlet-dot" style="background:${esc(outlet.color)}"></span>
-              ${esc(outlet.name)}
-            </a>
-            <span class="apertura-share-pill">${main.screenSharePct}% pantalla</span>
-          </div>
-
-          <div class="viewport-stage" title="Escala exacta sobre pantalla escritorio ${vpW}×${vpH}px">
-            <div class="viewport-masthead">
-              <span>${esc(outlet.name)}</span>
-              <span>${vpW}×${vpH}px</span>
-            </div>
-            ${ghostsHtml}
-            <a class="viewport-hero" href="${esc(safeUrl(main.url))}" target="_blank" rel="noopener noreferrer"
-               style="left:${hLeft.toFixed(1)}%;top:${hTop.toFixed(1)}%;width:${hWidth.toFixed(1)}%;height:${hHeight.toFixed(1)}%;border-color:${esc(outlet.color)};">
-              ${
-                imgSrc && imgSrc !== '#'
-                  ? `<img src="${esc(imgSrc)}" alt="" referrerpolicy="no-referrer" loading="lazy" onerror="this.remove()" />`
-                  : ''
-              }
-              <div class="viewport-hero-title">${esc(main.title)}</div>
-            </a>
-          </div>
-
-          <div class="viewport-caption">
-            <a class="viewport-caption-link" href="${esc(safeUrl(main.url))}" target="_blank" rel="noopener noreferrer">
-              ${esc(main.title)}
-            </a>
-            <div class="apertura-head-meta">
-              <span>Relevancia ${main.prominence}/100</span>
-              <span>${main.box.width}×${main.box.height}px</span>
-              <span>Fuente ${main.fontSize}px</span>
-              ${
-                cov >= 2
-                  ? `<button type="button" class="apertura-cov-btn" data-jump-topic="${esc(cluster.topicTitle.slice(0, 45))}">En ${cov}/${snap.outlets.length} medios →</button>`
-                  : '<span>Solo en este medio</span>'
-              }
-            </div>
-          </div>
-        </article>`;
-      })
-      .join('');
-
-    const missingViewportHtml = unavailableOutlets
-      .map(
-        (o) => `<article class="viewport-card">
-          <div class="apertura-head-top">
-            <a class="apertura-outlet-name" href="${esc(safeUrl(o.url))}" target="_blank" rel="noopener noreferrer">
-              <span class="outlet-dot" style="background:${esc(o.color)}"></span>
-              ${esc(o.name)}
-            </a>
-            <span class="apertura-share-pill" style="background:#991b1b;">Sin datos</span>
-          </div>
-          <div class="apertura-unavailable-card" style="flex:1;border-top:3px solid ${esc(o.color)};">
-            <strong>No disponible en esta captura</strong>
-            <span>${esc(
-              o.error ||
-                (o.status === 'blocked'
-                  ? 'Bloqueado por protección anti-bot en el servidor de captura.'
-                  : 'El medio no devolvió titulares en esta ejecución.')
-            )}</span>
-          </div>
-        </article>`
-      )
-      .join('');
-
-    container.innerHTML = `
-      <div class="aperturas-scale-note">
-        <span>Cada marco representa la primera pantalla de escritorio (<strong>${vpW}×${vpH}px</strong>) a idéntica escala. Los bloques grises muestran el resto de noticias visibles alrededor.</span>
-      </div>
-      <div class="viewport-grid">${cardsHtml}${missingViewportHtml}</div>
-    `;
-    bindAperturaJumpButtons(container);
-    return;
-  }
-
-  // Modo 1 (por defecto): Tarjetas a escala real compartida
-  const containerWidth = container.clientWidth || Math.min(window.innerWidth - 40, 1560);
-  const maxBoxWidth = Math.max(...entries.map((e) => e.main.box.width), 600);
-  const scale = Math.max(
-    0.26,
-    Math.min(0.54, (containerWidth - 24) / Math.max(maxBoxWidth, 950))
-  );
-  const scalePct = Math.round(scale * 100);
-  const maxShare = Math.max(...entries.map((e) => e.main.screenSharePct), 40);
-
-  const unitsHtml = entries
-    .map(({ outlet, main, cluster }) => {
-      const cov = cluster ? cluster.coverageCount : 1;
-      const scaledW = Math.max(210, Math.round(main.box.width * scale));
-      const scaledH = Math.max(175, Math.round(main.box.height * scale));
-      const scaledFont = Math.max(13, Math.min(30, Math.round(main.fontSize * scale * 1.12)));
-
-      const imgSrc = main.imageUrl ? safeUrl(main.imageUrl) : '';
-      const hasValidImg = Boolean(imgSrc && imgSrc !== '#');
-
-      // Detectar maquetación horizontal (ej. apertura con foto/vídeo en una columna lateral)
-      const isWide =
-        main.box.width >= 700 &&
-        main.imageBox &&
-        main.imageBox.width < main.box.width * 0.62;
-
-      const mediaHeight = main.imageBox
-        ? Math.max(95, Math.min(Math.round(scaledH * 0.66), Math.round(main.imageBox.height * scale)))
-        : Math.round(scaledH * 0.5);
-
-      const videoPill = main.isVideo
-        ? '<span class="apertura-video-pill">▶ Vídeo</span>'
-        : '';
-
-      const mediaHtml = hasValidImg
-        ? `<div class="apertura-media-wrap" style="${isWide ? '' : `height:${mediaHeight}px;`}">
-            <img src="${esc(imgSrc)}" alt="" referrerpolicy="no-referrer" loading="lazy"
-                 onerror="this.parentElement.innerHTML='<div class=&quot;apertura-media-fallback&quot;>Imagen no disponible</div>'" />
-            ${videoPill}
-          </div>`
-        : main.hasImage
-          ? `<div class="apertura-media-wrap" style="${isWide ? '' : `height:${Math.round(scaledH * 0.44)}px;`}">
-              <div class="apertura-media-fallback">Vídeo / directo en portada original</div>
-            </div>`
-          : '';
-
-      const shareBarPct = Math.min(100, Math.round((main.screenSharePct / maxShare) * 100));
-
-      return `<div class="apertura-unit" style="width:${scaledW}px;">
-        <div class="apertura-unit-head">
-          <div class="apertura-head-top">
-            <a class="apertura-outlet-name" href="${esc(safeUrl(outlet.url))}" target="_blank" rel="noopener noreferrer">
-              <span class="outlet-dot" style="background:${esc(outlet.color)}"></span>
-              ${esc(outlet.name)}
-            </a>
-            <span class="apertura-share-pill" title="Porcentaje de una pantalla de ${vpW}×${vpH}px ocupado por esta noticia">${main.screenSharePct}% pant.</span>
-          </div>
-          <div class="apertura-head-meta">
-            <span>Rel ${main.prominence}/100</span>
-            <span>${main.box.width}×${main.box.height}px</span>
-            <span>${main.fontSize}px</span>
-            ${
-              cov >= 2
-                ? `<button type="button" class="apertura-cov-btn" data-jump-topic="${esc(cluster.topicTitle.slice(0, 45))}">En ${cov}/${snap.outlets.length} medios</button>`
-                : '<span>Exclusiva</span>'
-            }
-          </div>
-        </div>
-
-        <a class="apertura-scaled-card ${isWide ? 'is-wide' : ''}"
-           href="${esc(safeUrl(main.url))}"
-           target="_blank"
-           rel="noopener noreferrer"
-           style="width:${scaledW}px;min-height:${scaledH}px;border-top:3px solid ${esc(outlet.color)};"
-           title="Tamaño original: ${main.box.width}×${main.box.height}px (${main.screenSharePct}% de pantalla) · Fuente: ${main.fontSize}px · Posición y=${main.box.y}px">
-          ${mediaHtml}
-          <div class="apertura-card-body">
-            <h3 class="apertura-headline" style="font-size:${scaledFont}px;">${esc(main.title)}</h3>
-            ${
-              main.subtitle && scaledH >= 220
-                ? `<p class="apertura-subtitle">${esc(main.subtitle)}</p>`
-                : ''
-            }
-          </div>
-        </a>
-
-        <div class="apertura-unit-foot" title="Comparativa del área ocupada en portada respecto a la apertura más grande">
-          <span>Pos ${main.positionScore} · Tam ${main.sizeScore}</span>
-          <div class="apertura-foot-bar">
-            <span style="width:${shareBarPct}%;background:${esc(outlet.color)};"></span>
-          </div>
-        </div>
-      </div>`;
-    })
-    .join('');
-
-    const missingHtml = unavailableOutlets
-      .map(
-        (o) => `<div class="apertura-unit" style="width:260px;">
-          <div class="apertura-unit-head">
-            <div class="apertura-head-top">
-              <a class="apertura-outlet-name" href="${esc(safeUrl(o.url))}" target="_blank" rel="noopener noreferrer">
-                <span class="outlet-dot" style="background:${esc(o.color)}"></span>
-                ${esc(o.name)}
-              </a>
-              <span class="apertura-share-pill" style="background:#991b1b;">Sin datos</span>
-            </div>
-          </div>
-          <div class="apertura-unavailable-card" style="border-top:3px solid ${esc(o.color)};">
-            <strong>No disponible en esta captura</strong>
-            <span>${esc(
-              o.error ||
-                (o.status === 'blocked'
-                  ? 'Bloqueado por protección anti-bot en el servidor de captura.'
-                  : 'El medio no devolvió titulares en esta ejecución.')
-            )}</span>
-          </div>
-        </div>`
-      )
-      .join('');
-
-    container.innerHTML = `
-      <div class="aperturas-scale-note">
-        <span><strong>Escala común: ${scalePct} %</strong> del tamaño real en escritorio (${vpW}×${vpH}px) — ancho, alto, imagen y cuerpo de letra están escalados con la misma proporción para los ${entries.length} medios disponibles.</span>
-        <span>1.000 px reales = ${Math.round(1000 * scale)} px aquí</span>
-      </div>
-      <div class="aperturas-scale-board">${unitsHtml}${missingHtml}</div>
-    `;
-
-  bindAperturaJumpButtons(container);
-}
-
-function bindAperturaJumpButtons(container) {
-  container.querySelectorAll('[data-jump-topic]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const snippet = btn.dataset.jumpTopic || '';
-      state.coverageFilter = 'all';
-      state.omittedBy = '';
-      state.search = snippet;
-      document.getElementById('searchInput').value = snippet;
-      document.getElementById('omittedBySelect').value = '';
-      document.querySelectorAll('#coveragePills .pill-btn').forEach((b) => {
-        b.classList.toggle('active', b.dataset.coverage === 'all');
-      });
-      setActiveView('matrix');
-    });
-  });
-}
-
-function setActiveView(view) {
-  state.view = view;
-  const tabs = [
-    ['tabAperturas', 'aperturas'],
-    ['tabMatrix', 'matrix'],
-    ['tabOutlets', 'outlets'],
-  ];
-  for (const [elId, key] of tabs) {
-    const el = document.getElementById(elId);
-    if (!el) continue;
-    const active = view === key;
-    el.classList.toggle('active', active);
-    el.setAttribute('aria-selected', active ? 'true' : 'false');
-  }
-  renderAll();
-}
-
-function renderAll() {
-  renderKpis();
-  const isAperturas = state.view === 'aperturas';
-  const isMatrix = state.view === 'matrix';
-  const isOutlets = state.view === 'outlets';
-
-  document.getElementById('aperturasControls').classList.toggle('hidden', !isAperturas);
-  document.getElementById('aperturasView').classList.toggle('hidden', !isAperturas);
-  document.getElementById('matrixControls').classList.toggle('hidden', !isMatrix);
-  document.getElementById('matrixView').classList.toggle('hidden', !isMatrix);
-  document.getElementById('outletsControls').classList.toggle('hidden', !isOutlets);
-  document.getElementById('outletsView').classList.toggle('hidden', !isOutlets);
-
-  if (isAperturas) {
-    renderAperturas();
-  } else if (isMatrix) {
-    renderMatrix();
-  } else {
-    renderOutletsView();
-  }
-
-  if (state.snapshot) {
-    document.getElementById('footerMeta').textContent = `Modelo: ${
-      state.snapshot.clustering.model
-    } · Umbral similitud: ${state.snapshot.clustering.threshold} · Viewport ${
-      state.snapshot.viewport.width
-    }×${state.snapshot.viewport.height}`;
-  }
-}
-
-async function loadSnapshot(file) {
-  const target = file ? `./data/${file}` : './data/latest.json';
-  state.snapshot = await fetchJson(target);
-  populateOmittedSelect();
-  renderAll();
-}
-
-function bindEvents() {
-  document.getElementById('snapshotSelect').addEventListener('change', (e) => {
-    if (e.target.value) loadSnapshot(e.target.value);
-  });
-
-  document.getElementById('refreshBtn').addEventListener('click', handleRefresh);
-
-  document.getElementById('tabAperturas').addEventListener('click', () => {
-    setActiveView('aperturas');
-  });
-
-  document.getElementById('tabMatrix').addEventListener('click', () => {
-    setActiveView('matrix');
-  });
-
-  document.getElementById('tabOutlets').addEventListener('click', () => {
-    setActiveView('outlets');
-  });
-
-  document.querySelectorAll('#aperturasModePills .pill-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.aperturasMode = btn.dataset.aperturasMode;
-      document
-        .querySelectorAll('#aperturasModePills .pill-btn')
-        .forEach((b) => b.classList.toggle('active', b === btn));
-      renderAperturas();
-    });
-  });
-
-  document.querySelectorAll('#aperturasSortPills .pill-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.aperturasSort = btn.dataset.aperturasSort;
-      document
-        .querySelectorAll('#aperturasSortPills .pill-btn')
-        .forEach((b) => b.classList.toggle('active', b === btn));
-      renderAperturas();
-    });
-  });
-
-  let resizeTimer = null;
-  window.addEventListener('resize', () => {
-    if (state.view !== 'aperturas' || state.aperturasMode !== 'scale') return;
-    clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => renderAperturas(), 150);
-  });
-
-  document.getElementById('toggleMethodology').addEventListener('click', () => {
-    document.getElementById('methodologyBox').classList.toggle('hidden');
-  });
-
-  document.querySelectorAll('#coveragePills .pill-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.coverageFilter = btn.dataset.coverage;
-      document
-        .querySelectorAll('#coveragePills .pill-btn')
-        .forEach((b) => b.classList.toggle('active', b === btn));
-      renderMatrix();
-    });
-  });
-
-  document.getElementById('omittedBySelect').addEventListener('change', (e) => {
-    state.omittedBy = e.target.value;
-    renderMatrix();
-  });
-
-  document.getElementById('sortSelect').addEventListener('change', (e) => {
-    state.sortBy = e.target.value;
-    renderMatrix();
-  });
-
-  document.getElementById('searchInput').addEventListener('input', (e) => {
-    state.search = e.target.value;
-    renderMatrix();
-  });
-
-  document
-    .querySelectorAll('#outletsControls .pill-btn')
-    .forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.outletSort = btn.dataset.outletSort;
-        document
-          .querySelectorAll('#outletsControls .pill-btn')
-          .forEach((b) => b.classList.toggle('active', b === btn));
-        renderOutletsView();
-      });
-    });
-
-  document
-    .getElementById('outletsSearchInput')
-    .addEventListener('input', (e) => {
-      state.outletsSearch = e.target.value;
-      renderOutletsView();
-    });
-}
-
-async function detectLocalApi() {
-  const isLocal =
-    location.hostname === 'localhost' || location.hostname === '127.0.0.1';
-  if (!isLocal) return false;
-  try {
-    const res = await fetch('/api/status', { cache: 'no-store' });
-    if (!res.ok) return false;
-    const data = await res.json();
-    return Boolean(data.canRefresh);
-  } catch {
-    return false;
-  }
-}
-
-async function handleRefresh() {
-  if (state.isRefreshing) return;
-  const btn = document.getElementById('refreshBtn');
-  const label = btn.querySelector('.btn-label');
-
-  state.isRefreshing = true;
+async function refresh() {
+  const btn = $('refresh');
+  const before = state.radar?.updatedAt;
   btn.disabled = true;
-  btn.classList.add('is-loading');
-  label.textContent = 'Actualizando…';
-
   try {
-    // Re-comprobar si el servidor local soporta captura en vivo
-    if (!state.canRefresh) {
-      state.canRefresh = await detectLocalApi();
-    }
-
-    if (state.canRefresh) {
-      showStatus(
-        'Capturando portadas de los 6 periódicos y recalculando temas… (~20 s)',
-        'info'
-      );
+    if (state.live) {
+      notify('Capturando las portadas… tarda alrededor de medio minuto.');
       const res = await fetch('/api/refresh', { method: 'POST' });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) {
-        throw new Error(data.error || `Error HTTP ${res.status}`);
-      }
-
-      state.index = await fetchJson('./data/index.json');
-      populateSnapshotSelect();
-      const firstFile = state.index.snapshots?.[0]?.file || '';
-      await loadSnapshot(firstFile);
-
-      showStatus(
-        `Portadas actualizadas (${formatDate(data.capturedAt)}): ${data.totalItems} titulares · ${data.sharedClusterCount} temas compartidos.`,
-        'success',
-        7000
-      );
-    } else {
-      showStatus('Comprobando si hay una captura más reciente…', 'info');
-      const prevId = state.snapshot?.id || '';
-      state.index = await fetchJson('./data/index.json');
-      populateSnapshotSelect();
-      const firstFile = state.index.snapshots?.[0]?.file || '';
-      await loadSnapshot(firstFile);
-
-      const isLocal =
-        location.hostname === 'localhost' || location.hostname === '127.0.0.1';
-      const newId = state.snapshot?.id || '';
-      if (isLocal) {
-        showStatus(
-          'Datos recargados desde disco. Para capturar portadas nuevas desde este botón, reinicia `npm run serve`.',
-          'info',
-          7000
-        );
-      } else if (newId && newId !== prevId) {
-        showStatus(
-          `Nueva captura cargada: ${formatDate(state.snapshot?.capturedAt)}.`,
-          'success',
-          6000
-        );
-      } else {
-        showStatus(
-          `No hay capturas más recientes publicadas todavía (última: ${esc(
-            formatDate(state.snapshot?.capturedAt)
-          )}). GitHub Pages es estático; para forzar una captura nueva ahora mismo, pulsa «Run workflow» en <a href="${ACTIONS_WORKFLOW_URL}" target="_blank" rel="noopener noreferrer" style="color:inherit;font-weight:700;text-decoration:underline;">GitHub Actions</a>.`,
-          'info',
-          11000,
-          true
-        );
-      }
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error);
     }
+    await loadRadar();
+    state.open = undefined;
+    render();
+    if (state.radar.updatedAt !== before) notify('Portadas actualizadas.');
+    else notify('Todavía no hay una captura más nueva. Para forzarla, pulsa «Run workflow» en ', link(ACTIONS_URL, 'GitHub Actions'), '.');
   } catch (err) {
-    showStatus(`Error al actualizar: ${err.message}`, 'error', 9000);
+    notify(`No se pudo actualizar: ${err.message}`);
   } finally {
-    state.isRefreshing = false;
     btn.disabled = false;
-    btn.classList.remove('is-loading');
-    label.textContent = state.canRefresh ? 'Actualizar' : 'Recargar';
   }
 }
 
-async function init() {
-  bindEvents();
-  state.canRefresh = await detectLocalApi();
-  const refreshBtn = document.getElementById('refreshBtn');
-  if (refreshBtn) {
-    const label = refreshBtn.querySelector('.btn-label');
-    if (state.canRefresh) {
-      label.textContent = 'Actualizar';
-      refreshBtn.title = 'Capturar ahora las 6 portadas en directo y reagrupar temas';
-    } else {
-      label.textContent = 'Recargar';
-      refreshBtn.title = 'Comprobar si hay una captura más reciente publicada por GitHub Actions';
-    }
+function readHash() {
+  const view = location.hash.slice(1);
+  const next = VIEWS.includes(view) ? view : 'temas';
+  if (next !== state.view) {
+    if (!(next === 'temas' && state.search)) state.open = next === 'temas' ? undefined : null;
+    state.view = next;
+    scrollTo(0, 0);
   }
-  try {
-    state.index = await fetchJson('./data/index.json');
-    populateSnapshotSelect();
-    const firstFile = state.index.snapshots?.[0]?.file || '';
-    await loadSnapshot(firstFile);
-  } catch (err) {
-    const html = `<div class="empty-state">
-      <strong>No se pudieron cargar los datos todavía.</strong><br/>
-      Ejecuta <code>npm run pipeline</code> para generar la primera captura.<br/>
-      <small>${esc(err.message)}</small>
-    </div>`;
-    document.getElementById('aperturasView').innerHTML = html;
-    document.getElementById('matrixView').innerHTML = html;
-  }
+  render();
 }
 
-init();
+$('range').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (b) update({ hours: +b.dataset.hours, limit: PAGE, open: state.view === 'temas' ? undefined : null });
+});
+$('opinion').addEventListener('change', (e) => update({ opinion: e.target.checked }));
+$('refresh').addEventListener('click', refresh);
+addEventListener('hashchange', readHash);
+
+try {
+  await loadRadar();
+  readHash();
+} catch (err) {
+  $('view').replaceChildren(h('p', { class: 'empty' }, `No se pudieron cargar los datos (${err.message}). En local, ejecuta «npm run pipeline».`));
+}
+if (['localhost', '127.0.0.1'].includes(location.hostname)) {
+  state.live = await fetch('/api/status').then((r) => r.ok, () => false);
+  if (state.live) $('refresh').textContent = 'Capturar ahora';
+}

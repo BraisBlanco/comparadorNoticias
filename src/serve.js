@@ -46,14 +46,7 @@ const server = http.createServer(async (req, res) => {
           });
         }
         const snapshot = await activeRefresh;
-        return sendJson(res, 200, {
-          ok: true,
-          id: snapshot.id,
-          capturedAt: snapshot.capturedAt,
-          totalItems: snapshot.clustering.totalItems,
-          clusterCount: snapshot.clustering.clusterCount,
-          sharedClusterCount: snapshot.clustering.sharedClusterCount,
-        });
+        return sendJson(res, 200, { ok: true, ...snapshot });
       } catch (err) {
         console.error('[serve] Error en /api/refresh:', err);
         return sendJson(res, 500, {
@@ -67,7 +60,7 @@ const server = http.createServer(async (req, res) => {
     if (relPath === '/') relPath = '/index.html';
 
     const fullPath = path.resolve(DOCS_DIR, `.${relPath}`);
-    if (!fullPath.startsWith(DOCS_DIR)) {
+    if (!fullPath.startsWith(DOCS_DIR + path.sep)) {
       res.writeHead(403);
       res.end('Forbidden');
       return;
@@ -78,9 +71,7 @@ const server = http.createServer(async (req, res) => {
     const headers = {
       'Content-Type': MIME[ext] || 'application/octet-stream',
     };
-    if (relPath.startsWith('/data/')) {
-      headers['Cache-Control'] = 'no-store';
-    }
+    headers['Cache-Control'] = 'no-store';
     res.writeHead(200, headers);
     res.end(data);
   } catch {

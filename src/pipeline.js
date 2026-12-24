@@ -1,106 +1,45 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { collectAllOutlets } from './collect.js';
-import { clusterSnapshot } from './cluster.js';
-import { MAX_HISTORY_SNAPSHOTS, OUTLETS } from './config.js';
+import { HISTORY_DAYS } from './config.js';
+import { buildRadar } from './radar.js';
 
-const DATA_DIR = path.resolve('docs/data');
-const SNAPSHOTS_DIR = path.join(DATA_DIR, 'snapshots');
-const INDEX_PATH = path.join(DATA_DIR, 'index.json');
-const LATEST_PATH = path.join(DATA_DIR, 'latest.json');
+const SNAPSHOTS_DIR = path.resolve('docs/data/snapshots');
 
-function makeSnapshotId(isoDate) {
-  // ej: 2026-12-13T21-00Z
-  return isoDate.slice(0, 16).replace(/:/g, '-') + 'Z';
-}
+/** 2026-12-13T21:00:05.000Z → 2026-12-13T21-00Z */
+const snapshotId = (iso) => iso.slice(0, 16).replace(':', '-') + 'Z';
+const timeOf = (id) => Date.parse(id.replace(/T(\d\d)-(\d\d)Z$/, 'T$1:$2:00Z'));
 
-async function loadIndex() {
-  try {
-    const raw = await fs.readFile(INDEX_PATH, 'utf8');
-    return JSON.parse(raw);
-  } catch {
-    return {
-      updatedAt: null,
-      outlets: OUTLETS.map(({ id, name, url, color }) => ({ id, name, url, color })),
-      snapshots: [],
-    };
+async function pruneOldSnapshots(now) {
+  for (const f of await fs.readdir(SNAPSHOTS_DIR)) {
+    const age = now - timeOf(path.basename(f, '.json'));
+    if (age > HISTORY_DAYS * 864e5) await fs.rm(path.join(SNAPSHOTS_DIR, f));
   }
 }
 
 export async function runPipeline() {
-  console.log('[pipeline] Iniciando captura de portadas...');
-  const raw = await collectAllOutlets();
-
-  for (const o of raw.outlets) {
+  console.log('[pipeline] Capturando portadas…');
+  const snapshot = await collectAllOutlets();
+  for (const o of snapshot.outlets) {
     console.log(
-      `[collect] ${o.name}: ${o.status} (${o.itemCount} titulares, ${o.durationMs}ms)${o.error ? ' — ' + o.error : ''}`
+      `[collect] ${o.name}: ${o.status} (${o.itemCount} titulares, ${o.durationMs} ms)${o.error ? ` — ${o.error}` : ''}`
     );
   }
+  const total = snapshot.outlets.reduce((n, o) => n + o.itemCount, 0);
+  if (!total) throw new Error('Ningún medio devolvió titulares; no se guarda la captura.');
 
-  console.log('[pipeline] Calculando embeddings y agrupando temas...');
-  const snapshot = await clusterSnapshot(raw);
-  const id = makeSnapshotId(snapshot.capturedAt);
-  snapshot.id = id;
-
+  const id = snapshotId(snapshot.capturedAt);
   await fs.mkdir(SNAPSHOTS_DIR, { recursive: true });
+  await fs.writeFile(path.join(SNAPSHOTS_DIR, `${id}.json`), JSON.stringify(snapshot));
+  await pruneOldSnapshots(Date.parse(snapshot.capturedAt));
 
-  const fileName = `${id}.json`;
-  const snapshotPath = path.join(SNAPSHOTS_DIR, fileName);
-  const serialized = JSON.stringify(snapshot);
-
-  await fs.writeFile(snapshotPath, serialized, 'utf8');
-  await fs.writeFile(LATEST_PATH, serialized, 'utf8');
-
-  const index = await loadIndex();
-  index.updatedAt = snapshot.capturedAt;
-  index.outlets = OUTLETS.map(({ id: oid, name, url, color }) => ({
-    id: oid,
-    name,
-    url,
-    color,
-  }));
-
-  const summary = {
-    id,
-    capturedAt: snapshot.capturedAt,
-    file: `snapshots/${fileName}`,
-    totalItems: snapshot.clustering.totalItems,
-    clusterCount: snapshot.clustering.clusterCount,
-    sharedClusterCount: snapshot.clustering.sharedClusterCount,
-    outletCounts: Object.fromEntries(
-      snapshot.outlets.map((o) => [o.outletId, o.itemCount])
-    ),
-  };
-
-  // Reemplazar si ya existía ese mismo minuto o anteponer
-  index.snapshots = [
-    summary,
-    ...index.snapshots.filter((s) => s.id !== id),
-  ];
-
-  // Limpiar snapshots antiguos si se supera el límite de histórico
-  if (index.snapshots.length > MAX_HISTORY_SNAPSHOTS) {
-    const removed = index.snapshots.slice(MAX_HISTORY_SNAPSHOTS);
-    index.snapshots = index.snapshots.slice(0, MAX_HISTORY_SNAPSHOTS);
-    for (const old of removed) {
-      const oldPath = path.join(DATA_DIR, old.file);
-      await fs.rm(oldPath, { force: true }).catch(() => {});
-    }
-  }
-
-  await fs.writeFile(INDEX_PATH, JSON.stringify(index, null, 2), 'utf8');
-
+  const radar = await buildRadar();
   console.log(
-    `[pipeline] Listo! Snapshot ${id}: ${summary.totalItems} titulares → ${summary.clusterCount} temas (${summary.sharedClusterCount} compartidos por ≥2 medios).`
+    `[pipeline] ${id}: ${total} titulares. Radar: ${radar.captures.length} capturas, ${radar.items.length} noticias, ${radar.topics.length} temas.`
   );
-  return snapshot;
+  return { id, capturedAt: snapshot.capturedAt, totalItems: total };
 }
 
-const isDirectRun =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) ===
-    path.resolve(new URL(import.meta.url).pathname);
-
-if (isDirectRun) {
+if (process.argv[1] && path.resolve(process.argv[1]) === new URL(import.meta.url).pathname) {
   await runPipeline();
 }

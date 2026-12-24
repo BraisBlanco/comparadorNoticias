@@ -1,8 +1,9 @@
-name: Capturar portadas cada 30 minutos
+name: Capturar portadas
 
 on:
   schedule:
-    # Minutos :07 y :37 en lugar de :00/:30 para evitar picos de cola en GitHub Actions
+    # Se pide cada 30 min, pero GitHub no lo garantiza: en la práctica está
+    # lanzando unas 4-6 ejecuciones al día en este repositorio.
     - cron: '7,37 * * * *'
   workflow_dispatch:
 
@@ -16,7 +17,7 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repositorio
@@ -31,11 +32,23 @@ jobs:
       - name: Instalar dependencias
         run: npm ci
 
-      - name: Cachear modelo de embeddings local
+      - name: Pasar tests
+        run: npm test
+
+      - name: Cachear modelo de embeddings
         uses: actions/cache@v4
         with:
-          path: node_modules/@huggingface/transformers/.cache
-          key: hf-minilm-v1
+          path: .cache/models
+          key: hf-mpnet-v1
+
+      # Clave nueva en cada ejecución y restauración de la más reciente: así solo
+      # se vectorizan los titulares que no estaban en la captura anterior
+      - name: Cachear vectores ya calculados
+        uses: actions/cache@v4
+        with:
+          path: .cache/embeddings.json
+          key: vectors-mpnet-v1-${{ github.run_id }}
+          restore-keys: vectors-mpnet-v1-
 
       - name: Instalar Chromium para Playwright
         run: npx playwright install chromium --with-deps
@@ -52,6 +65,7 @@ jobs:
             echo "Sin cambios en docs/data"
           else
             git commit -m "data: captura de portadas $(date -u +'%Y-%m-%d %H:%M UTC')"
-            git pull --rebase origin main
+            # radar.json se regenera entero: si choca, vale el de esta captura
+            git pull --rebase -X theirs origin main
             git push
           fi
