@@ -14,10 +14,19 @@ export const MAX_PORTADA_Y = 5400;
 export const MAX_ITEMS_PER_OUTLET = 35;
 
 /** Días de capturas que se conservan en docs/data/snapshots/. */
-export const HISTORY_DAYS = 30;
+export const HISTORY_DAYS = 14;
 
 /** Días que cubre docs/data/radar.json, el resumen que lee la web. */
-export const RADAR_DAYS = 10;
+export const RADAR_DAYS = 8;
+
+/**
+ * Relevancia típica de cada puesto de portada, para medios leídos por RSS.
+ * Mediana suavizada de las capturas visuales de El País (edición España).
+ */
+export const ESTIMATED_PROMINENCE = [
+  99, 76, 70, 66, 63, 60, 57, 53, 50, 48, 45, 42, 39, 36, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25,
+  24, 22, 20,
+];
 
 export const OUTLETS = [
   {
@@ -27,6 +36,8 @@ export const OUTLETS = [
     url: 'https://elpais.com/',
     // Enlace oficial de edición España para evitar redirección a edición EE. UU. desde runners de GitHub Actions
     captureUrl: 'https://elpais.com/s/setEspana.html',
+    // RSS oficial de portada: respaldo cuando la web bloquea la captura visual
+    rss: 'https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/portada',
     domain: 'elpais.com',
   },
   {

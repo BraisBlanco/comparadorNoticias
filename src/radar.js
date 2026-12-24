@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { OUTLETS, RADAR_DAYS } from './config.js';
 import { extractNames, isNotAHeadline, SECTIONS, sectionOf, splitKicker } from './text.js';
@@ -19,24 +20,32 @@ async function loadSnapshots() {
   return all.filter((s) => Date.parse(s.capturedAt) >= newest - RADAR_DAYS * 864e5);
 }
 
-/**
+/*
  * Resume todas las capturas recientes en un único fichero compacto que la web
  * filtra por periodo. Formato (claves cortas porque se repiten miles de veces):
- *   captures[c] = { id, t, ok: [medio], opener: { medio: noticia }, errors }
- *   items[i]    = { o: medio, t: titular, u: url, s: sección, k: tema, n: [nombre],
- *                   a: [[captura, relevancia], …] }
+ *   captures[] = { id, t, m: minuto, ok: [medio], rss: [medio], errors }
+ *   topics     = { tema: etiqueta }
+ *   items[]    = { o: medio, t: titular, u: url, s: sección, k: tema, n: [nombre],
+ *                  a: [[minuto, relevancia, 1 si abrió portada], …] }
+ * Nada se numera por posición: así dos versiones seguidas son casi iguales y git
+ * solo guarda la diferencia, aunque haya decenas de capturas al día.
  */
+const EPOCH = Date.UTC(2026, 11, 1);
+const topicKey = (url) => crypto.createHash('sha1').update(url).digest('base64url').slice(0, 7);
+
 export async function buildRadar() {
   const snapshots = await loadSnapshots();
   const byUrl = new Map();
-  const captures = snapshots.map((s, c) => {
-    const capture = { id: s.id, t: s.capturedAt, ok: [], opener: {}, errors: {} };
+  const captures = snapshots.map((s) => {
+    const m = Math.floor((Date.parse(s.capturedAt) - EPOCH) / 6e4);
+    const capture = { id: s.id, t: s.capturedAt, m, ok: [], rss: [], errors: {} };
     for (const o of s.outlets) {
       if (o.status !== 'ok' || !o.items.length) {
         capture.errors[o.outletId] = o.status;
         continue;
       }
       capture.ok.push(o.outletId);
+      if (o.source === 'rss') capture.rss.push(o.outletId);
       const headlines = o.items.filter((it) => !isNotAHeadline(it));
       const opener = headlines.reduce((a, b) => (b.prominenceRank < a.prominenceRank ? b : a));
       for (const it of headlines) {
@@ -48,8 +57,7 @@ export async function buildRadar() {
         const { title } = splitKicker(o.outletId, it.title);
         item.titles.set(title, (item.titles.get(title) || 0) + it.prominence);
         item.subtitle = it.subtitle || item.subtitle || '';
-        item.seen.push([c, it.prominence]);
-        if (it === opener) capture.opener[o.outletId] = it.url;
+        item.seen.push(it === opener ? [m, it.prominence, 1] : [m, it.prominence]);
       }
     }
     return capture;
@@ -67,32 +75,31 @@ export async function buildRadar() {
 
   const topics = await buildTopics(items);
   const topicOf = new Map();
-  topics.forEach((t, k) => t.members.forEach((i) => topicOf.set(i, k)));
+  const labels = {};
+  for (const t of topics) {
+    const oldest = t.members.map((i) => items[i]).sort((x, y) => x.firstSeen - y.firstSeen || (x.url < y.url ? -1 : 1))[0];
+    const key = topicKey(oldest.url);
+    labels[key] = t.label;
+    for (const i of t.members) topicOf.set(i, key);
+  }
 
   const nameCount = new Map();
   for (const it of items) for (const n of it.names) nameCount.set(n, (nameCount.get(n) || 0) + 1);
-  const topNames = [...nameCount].filter(([, n]) => n >= 5).sort((a, b) => b[1] - a[1]).slice(0, 120).map(([n]) => n);
-  const nameIndex = new Map(topNames.map((n, i) => [n, i]));
-  const urlIndex = new Map(items.map((it, i) => [it.url, i]));
 
   const radar = {
-    version: 2,
+    version: 3,
     updatedAt: snapshots.at(-1).capturedAt,
     outlets: OUTLETS.map(({ id, name, short, url }) => ({ id, name, short, url })),
     sections: SECTIONS,
-    names: topNames,
-    captures: captures.map((c) => ({
-      ...c,
-      opener: Object.fromEntries(Object.entries(c.opener).map(([o, u]) => [o, urlIndex.get(u)])),
-    })),
-    topics: topics.map((t) => ({ label: t.label, example: t.example })),
+    captures,
+    topics: labels,
     items: items.map((it, i) => ({
       o: it.outletId,
       t: it.title,
       u: it.url,
       s: it.section,
       k: topicOf.get(i),
-      n: it.names.filter((n) => nameIndex.has(n)).map((n) => nameIndex.get(n)),
+      n: it.names.filter((n) => nameCount.get(n) >= 5),
       a: it.seen,
     })),
   };
@@ -104,5 +111,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === new URL(import.meta.url
   console.time('[radar]');
   const r = await buildRadar();
   console.timeEnd('[radar]');
-  console.log(`${r.captures.length} capturas · ${r.items.length} titulares · ${r.topics.length} temas`);
+  console.log(`${r.captures.length} capturas · ${r.items.length} titulares · ${Object.keys(r.topics).length} temas`);
 }

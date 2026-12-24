@@ -8,6 +8,7 @@ import {
   VIEWPORT,
 } from './config.js';
 import { scoreOutletItems } from './prominence.js';
+import { fetchFrontPageRss } from './rss.js';
 
 const BLOCKED_HOST_PATTERNS = [
   'doubleclick.net',
@@ -589,6 +590,20 @@ export async function collectOutlet(browser, outlet) {
   }
 }
 
+/** Captura visual y, si no hay manera, el RSS oficial de portada del medio. */
+async function collectWithFallback(browser, outlet) {
+  let result = await collectOutlet(browser, outlet);
+  // Un fallo puntual de carga se reintenta una vez; un bloqueo, no
+  if (['error', 'empty'].includes(result.status)) result = await collectOutlet(browser, outlet);
+  if (result.status === 'ok' || !outlet.rss) return result;
+  try {
+    const items = await fetchFrontPageRss(outlet.rss);
+    return { ...result, status: 'ok', source: 'rss', itemCount: items.length, items };
+  } catch (err) {
+    return { ...result, error: `${result.error}; ${err.message}` };
+  }
+}
+
 export async function collectAllOutlets() {
   const browser = await launchBrowser();
   const capturedAt = new Date().toISOString();
@@ -599,11 +614,7 @@ export async function collectAllOutlets() {
     for (let i = 0; i < OUTLETS.length; i += 2) {
       const batch = OUTLETS.slice(i, i + 2);
       const batchResults = await Promise.all(
-        batch.map(async (outlet) => {
-          const first = await collectOutlet(browser, outlet);
-          // Un fallo puntual de carga se reintenta una vez; un bloqueo, no
-          return ['error', 'empty'].includes(first.status) ? collectOutlet(browser, outlet) : first;
-        })
+        batch.map((outlet) => collectWithFallback(browser, outlet))
       );
       results.push(...batchResults);
     }
@@ -640,7 +651,7 @@ if (isDirectRun) {
     );
     for (const it of o.items.slice(0, 5)) {
       console.log(
-        `  #${it.prominenceRank} [${it.tier.toUpperCase()} ${it.prominence} | pos:${it.positionScore} tam:${it.sizeScore} | ${it.fontSize}px ${it.box.width}x${it.box.height} y:${it.box.y}${it.hasImage ? ' IMG' : ''}] ${it.title}`
+        `  #${it.prominenceRank} [${it.tier.toUpperCase()} ${it.prominence} | ${it.box ? `${it.fontSize}px ${it.box.width}x${it.box.height} y:${it.box.y}` : 'RSS'}${it.hasImage ? ' IMG' : ''}] ${it.title}`
       );
     }
   }

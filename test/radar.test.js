@@ -1,25 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { againstOthers, pickCaptures, selectPeriod, topicTable } from '../docs/metrics.js';
+import { againstOthers, hydrate, pickCaptures, selectPeriod, topicTable } from '../docs/metrics.js';
 import { extractNames, sectionOf, splitKicker } from '../src/text.js';
 import { cluster } from '../src/topics.js';
+import { parseFrontPageRss } from '../src/rss.js';
 
-const radar = {
+const radar = hydrate({
   outlets: ['a', 'b', 'c'].map((id) => ({ id })),
-  topics: [{ label: 'T0' }, { label: 'T1' }, { label: 'T2' }],
+  topics: { 0: 'T0', 1: 'T1', 2: 'T2' },
   sections: [],
-  names: [],
   captures: [
-    { t: '2026-12-20T08:00:00Z', ok: ['a', 'b'], opener: { a: 0 } },
-    { t: '2026-12-24T08:00:00Z', ok: ['a', 'b', 'c'], opener: { a: 0, b: 2 } },
+    { t: '2026-12-20T08:00:00Z', m: 100, ok: ['a', 'b'] },
+    { t: '2026-12-24T08:00:00Z', m: 200, ok: ['a', 'b', 'c'] },
   ],
   items: [
-    { o: 'a', k: 0, s: 'espana', n: [], a: [[0, 90], [1, 60]] },
-    { o: 'a', k: 1, s: 'opinion', n: [], a: [[0, 50]] },
-    { o: 'b', k: 0, s: 'espana', n: [], a: [[1, 100]] },
-    { o: 'c', k: 2, s: 'espana', n: [], a: [[1, 40]] },
+    { o: 'a', k: 0, s: 'espana', n: [], a: [[100, 90, 1], [200, 60, 1]] },
+    { o: 'a', k: 1, s: 'opinion', n: [], a: [[100, 50]] },
+    { o: 'b', k: 0, s: 'espana', n: [], a: [[200, 100, 1]] },
+    { o: 'c', k: 2, s: 'espana', n: [], a: [[200, 40]] },
   ],
-};
+});
 
 test('el periodo cuenta hacia atrás desde la última captura', () => {
   assert.deepEqual(pickCaptures(radar, 0), [1]);
@@ -82,4 +82,21 @@ test('unifica las variantes de un nombre', () => {
 test('agrupa lo parecido y respeta el umbral', () => {
   const M = [[0, 0.9, 0.1], [0.9, 0, 0.1], [0.1, 0.1, 0]].map((r) => Float32Array.from(r));
   assert.deepEqual(cluster(M, 0.5).map((g) => g.sort()).sort(), [[0, 1], [2]]);
+});
+
+test('lee el RSS de portada en orden y descarta publicidad y repetidos', () => {
+  const item = (title, url, extra = '') =>
+    `<item><title>${title}</title><link>${url}</link><description>Entradilla</description>${extra}</item>`;
+  const items = parseFrontPageRss(
+    '<rss><channel><title>Portada</title>' +
+      item('Uno &amp; medio', 'https://x.es/a', '<media:content url="https://x.es/f.jpg?a=1&amp;b=2" type="image/jpeg" medium="image"/>') +
+      item('Anuncio', 'https://x.es/sociedad/branded/b') +
+      item('Uno repetido', 'https://x.es/a') +
+      item('<![CDATA[Dos <3]]>', 'https://x.es/c') +
+      '</channel></rss>'
+  );
+  assert.deepEqual(items.map((i) => i.title), ['Uno & medio', 'Dos <3']);
+  assert.equal(items[0].imageUrl, 'https://x.es/f.jpg?a=1&b=2');
+  assert.equal(items[0].tier, 'apertura');
+  assert.ok(items[0].prominence > items[1].prominence);
 });

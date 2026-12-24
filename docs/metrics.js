@@ -6,6 +6,21 @@
  * Al ser un reparto, permite comparar medios con portadas de distinto tamaño.
  */
 
+/** Pasa los minutos de radar.json a posiciones de captura y anota las aperturas. */
+export function hydrate(raw) {
+  const index = new Map(raw.captures.map((c, i) => [c.m, i]));
+  const captures = raw.captures.map((c) => ({ ...c, opener: {} }));
+  const items = raw.items.map((it, id) => ({
+    ...it,
+    a: it.a.map(([m, p, opened]) => {
+      const c = index.get(m);
+      if (opened) captures[c].opener[it.o] = id;
+      return [c, p];
+    }),
+  }));
+  return { ...raw, captures, items };
+}
+
 export function pickCaptures(radar, hours) {
   const last = Date.parse(radar.captures.at(-1).t);
   const all = radar.captures.map((_, i) => i);
@@ -77,7 +92,7 @@ export function crossTab(period, keysOf) {
 }
 
 export const topicTable = (period) =>
-  crossTab(period, (it) => [it.k]).map((r) => ({ ...r, label: period.radar.topics[r.key].label }));
+  crossTab(period, (it) => [it.k]).map((r) => ({ ...r, label: period.radar.topics[r.key] }));
 
 export const sectionTable = (period) =>
   crossTab(period, (it) => [it.s]).map((r) => ({
@@ -86,7 +101,7 @@ export const sectionTable = (period) =>
   }));
 
 export const nameTable = (period) =>
-  crossTab(period, (it) => it.n).map((r) => ({ ...r, label: period.radar.names[r.key] }));
+  crossTab(period, (it) => it.n).map((r) => ({ ...r, label: r.key }));
 
 /** Diferencia entre un medio y la media de los demás medios con datos. */
 export function againstOthers(rows, outlet) {

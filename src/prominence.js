@@ -2,6 +2,12 @@ import { VIEWPORT } from './config.js';
 
 const VIEWPORT_AREA = VIEWPORT.width * VIEWPORT.height;
 
+export function tierOf(prominence, rank) {
+  if (rank === 1) return 'apertura';
+  if (prominence >= 60) return 'destacada';
+  return prominence >= 36 ? 'secundaria' : 'breve';
+}
+
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
@@ -84,14 +90,8 @@ export function scoreOutletItems(rawItems) {
 
   return scored.map((item) => {
     const prominenceRank = rankMap.get(item.url) || item.readingOrder;
-    let tier = 'breve';
-    if (prominenceRank === 1 || (item.prominence >= 80 && item.relY < 450)) {
-      tier = 'apertura';
-    } else if (item.prominence >= 60) {
-      tier = 'destacada';
-    } else if (item.prominence >= 36) {
-      tier = 'secundaria';
-    }
+    const tier =
+      item.prominence >= 80 && item.relY < 450 ? 'apertura' : tierOf(item.prominence, prominenceRank);
 
     return {
       ...item,

@@ -1,27 +1,50 @@
 name: Capturar portadas
 
+# Cómo se consigue una captura cada media hora:
+#   Los `schedule` de GitHub no son puntuales (aquí salen 4-5 al día de 48), así
+#   que cada captura deja programada la siguiente. La espera la hace el entorno
+#   «espera» con su «Wait timer», sin ocupar ninguna máquina.
+#   El `schedule` queda como red de seguridad: si la cadena se corta, la reinicia.
 on:
   schedule:
-    # Se pide cada 30 min, pero GitHub no lo garantiza: en la práctica está
-    # lanzando unas 4-6 ejecuciones al día en este repositorio.
     - cron: '7,37 * * * *'
   workflow_dispatch:
+    inputs:
+      encadenada:
+        description: 'Esperar media hora antes de capturar (lo usa la cadena automática)'
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths: ['src/**', 'package-lock.json', '.github/workflows/collect.yml']
 
 permissions:
   contents: write
-
-concurrency:
-  group: collect-portadas
-  cancel-in-progress: false
+  actions: write
 
 jobs:
+  espera:
+    if: ${{ inputs.encadenada }}
+    runs-on: ubuntu-latest
+    environment: espera
+    steps:
+      - run: echo "Espera terminada"
+
   collect:
+    needs: espera
+    if: ${{ !cancelled() && (needs.espera.result == 'success' || needs.espera.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    concurrency:
+      group: collect-portadas
+      cancel-in-progress: false
 
     steps:
       - name: Checkout repositorio
         uses: actions/checkout@v4
+        with:
+          # Tras la espera, partir de lo último y no del commit que la lanzó
+          ref: main
 
       - name: Configurar Node.js 22
         uses: actions/setup-node@v4
@@ -53,10 +76,10 @@ jobs:
       - name: Instalar Chromium para Playwright
         run: npx playwright install chromium --with-deps
 
-      - name: Ejecutar captura y agrupación semántica
+      - name: Capturar y comparar portadas
         run: npm run pipeline
 
-      - name: Publicar nuevo snapshot en docs/data
+      - name: Publicar en docs/data
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -69,3 +92,31 @@ jobs:
             git pull --rebase -X theirs origin main
             git push
           fi
+
+  siguiente:
+    needs: collect
+    # También si la captura falló: un tropiezo no debe cortar la cadena
+    if: ${{ !cancelled() && needs.collect.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Programar la siguiente captura
+        run: |
+          # Sin temporizador la cadena no pararía de capturar: comprobarlo siempre
+          espera=$(gh api "repos/$GH_REPO/environments/espera" \
+            --jq '[.protection_rules[]? | select(.type == "wait_timer") | .wait_timer] | max // 0' 2>/dev/null) || espera=0
+          if ! [ "$espera" -ge 10 ] 2>/dev/null; then
+            echo "::notice::Falta el entorno «espera» con un Wait timer de 10 minutos o más. Solo se capturará con el schedule de GitHub. Ver README."
+            exit 0
+          fi
+          # Una sola cadena: si ya hay otra ejecución pendiente, ella sigue
+          otras=$(gh api "repos/$GH_REPO/actions/workflows/collect.yml/runs?per_page=30" \
+            --jq "[.workflow_runs[] | select(.status != \"completed\" and .id != $GITHUB_RUN_ID)] | length")
+          if [ "$otras" -gt 0 ]; then
+            echo "Ya hay otra ejecución en marcha o esperando"
+            exit 0
+          fi
+          gh workflow run collect.yml --ref main -f encadenada=true
+          echo "Siguiente captura dentro de $espera minutos"

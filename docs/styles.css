@@ -163,6 +163,11 @@ summary { cursor: pointer; }
 .scaled.beside { flex-direction: row; align-items: stretch; }
 .scaled.beside img { width: 48%; height: auto; min-height: var(--bh); }
 
+.unmeasured { display: flex; gap: 14px; padding: 12px; border: 1px dashed var(--rest); }
+.unmeasured img { width: 38%; aspect-ratio: 4 / 3; object-fit: cover; flex: none; }
+.unmeasured span { font: 600 1.05rem/1.2 var(--serif); }
+.unmeasured small { display: block; margin-top: 10px; font: 0.8rem system-ui, sans-serif; color: var(--ink-2); }
+
 .fronts.pantalla { display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px 24px; }
 .screen { position: relative; aspect-ratio: 1440 / 900; background: var(--surface); border: 1px solid var(--line); overflow: hidden; }
 .screen i, .screen a { position: absolute; }

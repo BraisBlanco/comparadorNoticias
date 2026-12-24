@@ -22,7 +22,7 @@ export async function runPipeline() {
   const snapshot = await collectAllOutlets();
   for (const o of snapshot.outlets) {
     console.log(
-      `[collect] ${o.name}: ${o.status} (${o.itemCount} titulares, ${o.durationMs} ms)${o.error ? ` — ${o.error}` : ''}`
+      `[collect] ${o.name}: ${o.status}${o.source ? ` por ${o.source}` : ''} (${o.itemCount} titulares, ${o.durationMs} ms)${o.error ? ` — ${o.error}` : ''}`
     );
   }
   const total = snapshot.outlets.reduce((n, o) => n + o.itemCount, 0);
@@ -35,7 +35,7 @@ export async function runPipeline() {
 
   const radar = await buildRadar();
   console.log(
-    `[pipeline] ${id}: ${total} titulares. Radar: ${radar.captures.length} capturas, ${radar.items.length} noticias, ${radar.topics.length} temas.`
+    `[pipeline] ${id}: ${total} titulares. Radar: ${radar.captures.length} capturas, ${radar.items.length} noticias, ${Object.keys(radar.topics).length} temas.`
   );
   return { id, capturedAt: snapshot.capturedAt, totalItems: total };
 }

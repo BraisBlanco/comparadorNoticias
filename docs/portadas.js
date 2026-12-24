@@ -1,4 +1,4 @@
-import { formatDate, h, link, safeUrl } from './dom.js?v=2';
+import { formatDate, h, link, safeUrl } from './dom.js?v=3';
 
 const VW = 1440;
 const VH = 900;
@@ -55,6 +55,15 @@ function screen(items, opener) {
     h('a', { href: safeUrl(opener.url), target: '_blank', rel: 'noopener noreferrer', style: place(opener) }, photo(opener), h('span', {}, opener.title))
   );
 }
+
+/** Portada leída por RSS: sabemos con qué abre, pero no a qué tamaño. */
+const unmeasured = (opener) =>
+  h(
+    'a',
+    { class: 'unmeasured', href: safeUrl(opener.url), target: '_blank', rel: 'noopener noreferrer' },
+    photo(opener),
+    h('span', {}, opener.title, h('small', {}, 'Tamaño sin medir: su web bloqueó la captura'))
+  );
 
 const fullList = (items) =>
   h('ol', { class: 'full' }, items.map((it) => h('li', { style: { '--p': `${it.prominence}%`, '--size': `${0.82 + (it.prominence / 100) * 0.4}rem` } }, link(it.url, it.title))));
@@ -113,9 +122,9 @@ export function renderPortadas(root, radar, goToTopic) {
         info: radar.outlets.find((x) => x.id === o.outletId),
         opener: o.items.find((it) => it.prominenceRank === 1) || o.items[0],
       }));
-      const board = Math.max(...fronts.filter((f) => f.opener).map((f) => f.opener.box.width), 700);
+      const board = Math.max(...fronts.filter((f) => f.opener?.box).map((f) => f.opener.box.width), 700);
       if (local.mode === 'escala') {
-        const area = (f) => (f.opener ? f.opener.box.width * f.opener.box.height : -1);
+        const area = (f) => (f.opener?.box ? f.opener.box.width * f.opener.box.height : f.opener ? 0 : -1);
         fronts.sort((a, b) => area(b) - area(a));
       }
       grid.replaceChildren(
@@ -128,8 +137,10 @@ export function renderPortadas(root, radar, goToTopic) {
           return h(
             'article',
             {},
-            h('h3', {}, link(f.info.url, f.info.name), local.mode !== 'completa' && h('small', {}, `${Math.round(f.opener.screenSharePct)} % de la pantalla`)),
-            local.mode === 'escala' ? scaled(f.opener, board) : local.mode === 'pantalla' ? screen(f.items, f.opener) : fullList(f.items),
+            h('h3', {}, link(f.info.url, f.info.name), f.opener.box
+              ? local.mode !== 'completa' && h('small', {}, `${Math.round(f.opener.screenSharePct)} % de la pantalla`)
+              : h('small', {}, 'Leída por RSS')),
+            local.mode === 'completa' ? fullList(f.items) : !f.opener.box ? unmeasured(f.opener) : local.mode === 'escala' ? scaled(f.opener, board) : screen(f.items, f.opener),
             local.mode !== 'completa' &&
               (others > 0
                 ? h('button', { type: 'button', class: 'linkish', onclick: () => goToTopic(topic) }, `También en ${others === 1 ? 'otro medio' : `otros ${others} medios`}: comparar`)

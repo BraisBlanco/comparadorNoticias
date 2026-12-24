@@ -1,8 +1,8 @@
 import {
-  againstOthers, nameTable, pickCaptures, sectionTable, selectPeriod, similarOutlets, topicTable,
-} from './metrics.js?v=2';
-import { ago, formatDate, h, link, pct, pct1, plural } from './dom.js?v=2';
-import { renderPortadas } from './portadas.js?v=2';
+  againstOthers, hydrate, nameTable, pickCaptures, sectionTable, selectPeriod, similarOutlets, topicTable,
+} from './metrics.js?v=3';
+import { ago, formatDate, h, link, pct, pct1, plural } from './dom.js?v=3';
+import { renderPortadas } from './portadas.js?v=3';
 
 const ACTIONS_URL = 'https://github.com/BraisBlanco/comparadorNoticias/actions/workflows/collect.yml';
 const VIEWS = ['temas', 'medios', 'agenda', 'portadas'];
@@ -85,12 +85,14 @@ function heatTable({ rows, period, firstCol, openKey, onToggle }) {
         h('th', { scope: 'col', class: 'first' }, firstCol),
         outlets.map((o) => {
           const v = period.valid[o.id].length;
+          const est = period.valid[o.id].filter((c) => state.radar.captures[c].rss.includes(o.id)).length;
           return h(
             'th',
             { scope: 'col', class: v ? '' : 'off' },
             h('span', { class: 'long' }, o.name),
             h('span', { class: 'short' }, o.short),
-            v < n && h('small', {}, v ? `${v} de ${n} capturas` : 'sin datos')
+            v < n && h('small', {}, v ? `${v} de ${n} capturas` : 'sin datos'),
+            est > 0 && h('small', { title: 'Su web bloqueó la captura: orden real según su RSS, tamaño estimado' }, `${est === v ? 'todas' : est} por RSS`)
           );
         })
       )
@@ -266,7 +268,7 @@ function compareNames(period, id) {
 }
 
 function goToTopic(key) {
-  const label = state.radar.topics[key].label;
+  const label = state.radar.topics[key];
   Object.assign(state, { search: label, without: '', open: key, limit: PAGE });
   location.hash = 'temas';
 }
@@ -357,7 +359,7 @@ function notify(...content) {
 async function loadRadar() {
   const res = await fetch('./data/radar.json', { cache: 'no-cache' });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  state.radar = await res.json();
+  state.radar = hydrate(await res.json());
 }
 
 async function refresh() {
@@ -382,6 +384,25 @@ async function refresh() {
     btn.disabled = false;
   }
 }
+
+/** Si la pestaña sigue abierta, recoge las capturas nuevas sin tener que recargar. */
+async function autoUpdate() {
+  if (document.hidden || !state.radar || $('refresh').disabled) return;
+  const before = state.radar.updatedAt;
+  try {
+    await loadRadar();
+  } catch {
+    return; // sin conexión: se reintenta en la siguiente vuelta
+  }
+  if (state.radar.updatedAt !== before) {
+    render();
+    notify('Hay una captura nueva: datos actualizados.');
+  } else {
+    renderFreshness(selectPeriod(state.radar, pickCaptures(state.radar, state.hours)));
+  }
+}
+setInterval(autoUpdate, 5 * 60e3);
+document.addEventListener('visibilitychange', autoUpdate);
 
 function readHash() {
   const view = location.hash.slice(1);
